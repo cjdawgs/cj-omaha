@@ -51,6 +51,40 @@ export interface NcaafInjury {
   updated_date: string | null;
 }
 
+export interface NcaafPlayerGameStat {
+  game_id: string;
+  game_date: string | null;
+  week: number | null;
+  player_name: string;
+  player_key: string;
+  team: string;
+  category: string;
+  stat_type: string;
+  stat_value: number;
+  season: number;
+}
+
+export interface NcaafTeamAnalytic {
+  team: string;
+  season: number;
+  category: string;
+  stat_type: string;
+  stat_value: number;
+}
+
+export interface NcaafGame {
+  game_id: string;
+  season: number;
+  week: number | null;
+  start_date: string | null;
+  home_team: string;
+  away_team: string;
+  venue: string | null;
+  indoor: boolean | null;
+  neutral_site: boolean | null;
+  conference_game: boolean | null;
+}
+
 export interface NcaafSyncSummary {
   props_count: number;
   stats_count: number;
@@ -130,6 +164,9 @@ export interface NcaafDatasetBatch {
   props: NcaafProp[];
   stats: NcaafPlayerStat[];
   injuries: NcaafInjury[];
+  gameStats: NcaafPlayerGameStat[];
+  teamAnalytics: NcaafTeamAnalytic[];
+  games: NcaafGame[];
   summary: NcaafSyncSummary;
 }
 
@@ -368,6 +405,124 @@ async function collectEspnInjuries(
   }
 }
 
+async function collectCfbdModelData(
+  fetchImpl: typeof fetch,
+  apiKey: string,
+  season: number,
+  warnings: string[]
+) {
+  const headers = { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' };
+  const baseRequests = await Promise.all([
+    fetchJson(fetchImpl, `${CFBD_BASE_URL}/games?year=${season}&seasonType=regular`, { headers }, 60_000)
+      .catch((error) => {
+        warnings.push(`CFBD schedule unavailable: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      }),
+    fetchJson(fetchImpl, `${CFBD_BASE_URL}/stats/season/advanced?year=${season}&excludeGarbageTime=true`, { headers }, 60_000)
+      .catch((error) => {
+        warnings.push(`CFBD team analytics unavailable: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      }),
+    fetchJson(fetchImpl, `${CFBD_BASE_URL}/calendar?year=${season}&seasonType=regular`, { headers }, 60_000)
+      .catch((error) => {
+        warnings.push(`CFBD calendar unavailable: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      }),
+  ]);
+  const games: NcaafGame[] = [];
+  for (const item of (baseRequests[0]?.data as Array<Record<string, unknown>> | undefined) ?? []) {
+    if (!item.homeTeam || !item.awayTeam) continue;
+    games.push({
+      game_id: String(item.id),
+      season,
+      week: asNumber(item.week),
+      start_date: item.startDate ? String(item.startDate) : null,
+      home_team: String(item.homeTeam),
+      away_team: String(item.awayTeam),
+      venue: item.venue ? String(item.venue) : null,
+      indoor: typeof item.indoor === 'boolean' ? item.indoor : null,
+      neutral_site: typeof item.neutralSite === 'boolean' ? item.neutralSite : null,
+      conference_game: typeof item.conferenceGame === 'boolean' ? item.conferenceGame : null,
+    });
+  }
+
+  const teamAnalytics: NcaafTeamAnalytic[] = [];
+  const flatten = (team: string, value: unknown, prefix = '') => {
+    if (!value || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const metric = prefix ? `${prefix}.${key}` : key;
+      const numeric = asNumber(child);
+      if (numeric !== null && !key.toLowerCase().includes('rank')) {
+        teamAnalytics.push({
+          team,
+          season,
+          category: metric.startsWith('defense.') ? 'defense' : 'pace',
+          stat_type: metric,
+          stat_value: numeric,
+        });
+      } else if (child && typeof child === 'object') {
+        flatten(team, child, metric);
+      }
+    }
+  };
+  for (const item of (baseRequests[1]?.data as Array<Record<string, unknown>> | undefined) ?? []) {
+    const team = String(item.team ?? '');
+    if (!team) continue;
+    flatten(team, item.offense, 'offense');
+    flatten(team, item.defense, 'defense');
+  }
+
+  const completedWeeks = [...new Set(
+    ((baseRequests[2]?.data as Array<Record<string, unknown>> | undefined) ?? [])
+      .filter((item) => !item.endDate || new Date(String(item.endDate)) <= new Date())
+      .map((item) => asNumber(item.week))
+      .filter((week): week is number => week !== null && week > 0)
+  )];
+  const weekResults = await Promise.all(completedWeeks.map(async (week) => {
+    try {
+      return await fetchJson(
+        fetchImpl,
+        `${CFBD_BASE_URL}/stats/player/game?year=${season}&week=${week}&seasonType=regular`,
+        { headers },
+        60_000
+      );
+    } catch (error) {
+      warnings.push(`CFBD week ${week} player stats unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  }));
+
+  const gameStats: NcaafPlayerGameStat[] = [];
+  for (const [index, result] of weekResults.entries()) {
+    const week = completedWeeks[index];
+    for (const item of (result?.data as Array<Record<string, unknown>> | undefined) ?? []) {
+      const playerName = String(item.player ?? item.playerName ?? '');
+      const team = String(item.team ?? '');
+      const statValue = asNumber(item.stat ?? item.statValue);
+      if (!playerName || !team || statValue === null) continue;
+      gameStats.push({
+        game_id: String(item.gameId ?? item.id ?? `${season}-${week}-${team}-${playerName}`),
+        game_date: item.startDate ? String(item.startDate).slice(0, 10) : null,
+        week,
+        player_name: playerName,
+        player_key: normalize_player_key(playerName),
+        team,
+        category: String(item.category ?? item.statCategory ?? 'other'),
+        stat_type: String(item.statType ?? 'value'),
+        stat_value: statValue,
+        season,
+      });
+    }
+  }
+
+  return {
+    games,
+    teamAnalytics,
+    gameStats,
+    requests: baseRequests.length + completedWeeks.length,
+  };
+}
+
 export async function collectNcaafDatasets(
   input: {
     teamFilter?: string;
@@ -405,11 +560,19 @@ export async function collectNcaafDatasets(
 
   let stats: NcaafPlayerStat[] = [];
   let cfbdRequests = 0;
+  let gameStats: NcaafPlayerGameStat[] = [];
+  let teamAnalytics: NcaafTeamAnalytic[] = [];
+  let games: NcaafGame[] = [];
   if (input.freezeCfbd) {
     warnings.push('CFBD pull is frozen; existing season stats were retained.');
   } else if (cfbdKey) {
     cfbdRequests = 2;
     stats = await collectCfbdStats(fetchImpl, cfbdKey, season, warnings);
+    const modelData = await collectCfbdModelData(fetchImpl, cfbdKey, season, warnings);
+    cfbdRequests += modelData.requests;
+    gameStats = modelData.gameStats;
+    teamAnalytics = modelData.teamAnalytics;
+    games = modelData.games;
   } else {
     warnings.push('CFBD_API_KEY is not configured; season stats were not refreshed.');
   }
@@ -427,6 +590,9 @@ export async function collectNcaafDatasets(
     props: odds.props,
     stats,
     injuries,
+    gameStats,
+    teamAnalytics,
+    games,
     summary: {
       props_count: odds.props.length,
       stats_count: stats.length,
@@ -443,7 +609,7 @@ export async function collectNcaafDatasets(
         },
         cfbd: {
           requests: cfbdRequests,
-          records: stats.length,
+          records: stats.length + gameStats.length + teamAnalytics.length + games.length,
           frozen: input.freezeCfbd === true,
         },
         espn: {
@@ -476,6 +642,21 @@ async function persistNcaafDatasets(
       `${injury.team}:${injury.player_key}`,
       injury,
     ])
+  ).values()];
+  const gameStats = [...new Map(
+    data.gameStats.map((stat) => [
+      `${stat.game_id}:${stat.player_key}:${stat.category}:${stat.stat_type}`,
+      stat,
+    ])
+  ).values()];
+  const teamAnalytics = [...new Map(
+    data.teamAnalytics.map((stat) => [
+      `${stat.team}:${stat.season}:${stat.category}:${stat.stat_type}`,
+      stat,
+    ])
+  ).values()];
+  const games = [...new Map(
+    data.games.map((game) => [game.game_id, game])
   ).values()];
 
   if (props.length > 0) {
@@ -549,6 +730,70 @@ async function persistNcaafDatasets(
         status = EXCLUDED.status,
         comment = EXCLUDED.comment,
         updated_date = EXCLUDED.updated_date
+    `;
+  }
+  if (gameStats.length > 0) {
+    await sql`
+      INSERT INTO ncaaf_player_game_stats (
+        game_id, game_date, week, player_name, player_key, team,
+        category, stat_type, stat_value, season
+      )
+      SELECT
+        item.game_id, item.game_date::date, item.week::integer,
+        item.player_name, item.player_key, item.team, item.category,
+        item.stat_type, item.stat_value::numeric, item.season::integer
+      FROM jsonb_to_recordset(${JSON.stringify(gameStats)}::jsonb) AS item(
+        game_id text, game_date text, week integer, player_name text,
+        player_key text, team text, category text, stat_type text,
+        stat_value numeric, season integer
+      )
+      ON CONFLICT (game_id, player_key, category, stat_type) DO UPDATE SET
+        game_date = EXCLUDED.game_date,
+        week = EXCLUDED.week,
+        player_name = EXCLUDED.player_name,
+        team = EXCLUDED.team,
+        stat_value = EXCLUDED.stat_value,
+        season = EXCLUDED.season
+    `;
+  }
+  if (teamAnalytics.length > 0) {
+    await sql`
+      INSERT INTO ncaaf_team_analytics (
+        team, season, category, stat_type, stat_value
+      )
+      SELECT item.team, item.season::integer, item.category, item.stat_type, item.stat_value::numeric
+      FROM jsonb_to_recordset(${JSON.stringify(teamAnalytics)}::jsonb) AS item(
+        team text, season integer, category text, stat_type text, stat_value numeric
+      )
+      ON CONFLICT (team, season, category, stat_type) DO UPDATE SET
+        stat_value = EXCLUDED.stat_value
+    `;
+  }
+  if (games.length > 0) {
+    await sql`
+      INSERT INTO ncaaf_games (
+        game_id, season, week, start_date, home_team, away_team,
+        venue, indoor, neutral_site, conference_game
+      )
+      SELECT
+        item.game_id, item.season::integer, item.week::integer,
+        item.start_date::timestamptz, item.home_team, item.away_team,
+        item.venue, item.indoor::boolean, item.neutral_site::boolean,
+        item.conference_game::boolean
+      FROM jsonb_to_recordset(${JSON.stringify(games)}::jsonb) AS item(
+        game_id text, season integer, week integer, start_date text,
+        home_team text, away_team text, venue text, indoor boolean,
+        neutral_site boolean, conference_game boolean
+      )
+      ON CONFLICT (game_id) DO UPDATE SET
+        week = EXCLUDED.week,
+        start_date = EXCLUDED.start_date,
+        home_team = EXCLUDED.home_team,
+        away_team = EXCLUDED.away_team,
+        venue = EXCLUDED.venue,
+        indoor = EXCLUDED.indoor,
+        neutral_site = EXCLUDED.neutral_site,
+        conference_game = EXCLUDED.conference_game
     `;
   }
   await sql`

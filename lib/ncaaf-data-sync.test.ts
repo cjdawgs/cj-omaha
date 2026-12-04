@@ -71,6 +71,13 @@ test('sync collects and persists normalized joined datasets', async () => {
         overallUsage: 0.42,
       }]);
     }
+    if (
+      url.includes('/games?')
+      || url.includes('/stats/season/advanced')
+      || url.includes('/calendar?')
+    ) {
+      return Response.json([]);
+    }
     if (url.includes('/injuries')) {
       return Response.json({
         injuries: [{
@@ -122,7 +129,7 @@ test('sync collects and persists normalized joined datasets', async () => {
           frozen: false,
         },
         cfbd: {
-          requests: 2,
+          requests: 5,
           records: 2,
           frozen: false,
         },

@@ -79,6 +79,46 @@ export async function ensureAppPropsTable() {
     )
   `;
   await sql`
+    CREATE TABLE IF NOT EXISTS ncaaf_player_game_stats (
+      game_id TEXT NOT NULL,
+      game_date DATE,
+      week INTEGER,
+      player_name TEXT NOT NULL,
+      player_key TEXT NOT NULL,
+      team TEXT NOT NULL,
+      category TEXT NOT NULL,
+      stat_type TEXT NOT NULL,
+      stat_value NUMERIC NOT NULL,
+      season INTEGER NOT NULL,
+      PRIMARY KEY (game_id, player_key, category, stat_type)
+    )
+  `;
+  await sql`CREATE INDEX IF NOT EXISTS ncaaf_player_game_stats_player_idx ON ncaaf_player_game_stats (player_key, season, game_date)`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS ncaaf_team_analytics (
+      team TEXT NOT NULL,
+      season INTEGER NOT NULL,
+      category TEXT NOT NULL,
+      stat_type TEXT NOT NULL,
+      stat_value NUMERIC NOT NULL,
+      PRIMARY KEY (team, season, category, stat_type)
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS ncaaf_games (
+      game_id TEXT PRIMARY KEY,
+      season INTEGER NOT NULL,
+      week INTEGER,
+      start_date TIMESTAMP WITH TIME ZONE,
+      home_team TEXT NOT NULL,
+      away_team TEXT NOT NULL,
+      venue TEXT,
+      indoor BOOLEAN,
+      neutral_site BOOLEAN,
+      conference_game BOOLEAN
+    )
+  `;
+  await sql`
     CREATE TABLE IF NOT EXISTS ncaaf_injuries (
       team TEXT NOT NULL,
       player_name TEXT NOT NULL,
