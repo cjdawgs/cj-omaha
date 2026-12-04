@@ -51,6 +51,13 @@ export interface NcaaModelResult {
   edgePct: number;
   projection: number | null;
   missingGates: string[];
+  componentDetails: Array<{
+    key: string;
+    value: number | null;
+    weight: number;
+    points: number;
+    status: 'evaluated' | 'missing';
+  }>;
 }
 
 const clampScore = (value: number) =>
@@ -92,6 +99,15 @@ export function calculateNcaaModel3_2(input: NcaaModelInput): NcaaModelResult {
     + NCAA_MODEL_3_2_WEIGHTS.marketLineValue
     + NCAA_MODEL_3_2_WEIGHTS.restTravelSituational;
   const modelScore = clampScore(weightedScore / maximumWeight);
+  const componentDetails = components.map(([key, value, weight]) => ({
+    key,
+    value: typeof value === 'number' ? value : null,
+    weight,
+    points: typeof value === 'number'
+      ? Math.round((value * weight / maximumWeight) * 10) / 10
+      : 0,
+    status: typeof value === 'number' ? 'evaluated' as const : 'missing' as const,
+  }));
 
   const missingGates: string[] = [];
   if (!input.exactLineVerified) missingGates.push('exact line');
@@ -130,5 +146,6 @@ export function calculateNcaaModel3_2(input: NcaaModelInput): NcaaModelResult {
     edgePct,
     projection,
     missingGates,
+    componentDetails,
   };
 }

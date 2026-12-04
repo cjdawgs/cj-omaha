@@ -216,7 +216,7 @@ export async function GET(request: Request) {
       consensusLine: number;
       rosterVerified: boolean;
       marketScore: number;
-      direction: 'over';
+      direction: 'over' | 'under';
     }> = [];
     let creditsSpent = 0;
     let creditsUsed: number | null = null;
@@ -275,8 +275,9 @@ export async function GET(request: Request) {
             if (!details) continue;
 
             for (const outcome of market.outcomes) {
-              if (outcome.name.toLowerCase() !== 'over' || !outcome.description) continue;
-              const key = `${market.key}:${normalizePlayerName(outcome.description)}`;
+              const direction = outcome.name.toLowerCase();
+              if ((direction !== 'over' && direction !== 'under') || !outcome.description) continue;
+              const key = `${market.key}:${normalizePlayerName(outcome.description)}:${direction}`;
               const current = playerMarkets.get(key);
               if (!current) {
                 playerMarkets.set(key, {
@@ -315,7 +316,7 @@ export async function GET(request: Request) {
             consensusLine: median(points),
             rosterVerified: Boolean(rosterPlayer),
             marketScore: Math.min(100, 40 + bookmakerKeys.size * 12),
-            direction: 'over',
+            direction: marketPlayerKey.endsWith(':under') ? 'under' : 'over',
           });
         }
       }

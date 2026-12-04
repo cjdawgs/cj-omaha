@@ -132,6 +132,70 @@ export async function ensureAppPropsTable() {
       WHERE stat.player_key = props.player_key
     ) stats ON TRUE
   `;
+  await sql`
+    WITH ranked_unders AS (
+      SELECT
+        prop.*,
+        ROW_NUMBER() OVER (
+          PARTITION BY prop.game_id, prop.player_key, prop.market, prop.selection
+          ORDER BY CASE WHEN prop.bookmaker = 'FanDuel' THEN 0 ELSE 1 END, prop.bookmaker
+        ) AS bookmaker_rank
+      FROM ncaaf_player_props prop
+      WHERE lower(prop.selection) = 'under'
+    )
+    INSERT INTO app_props (
+      external_id, player, team, league, position, "propType",
+      "sportsbookLine", sportsbook, odds, "gameTime", source, direction,
+      bookmakers_count, roster_verified, "marketScore"
+    )
+    SELECT
+      'ncaaf-under:' || under_prop.record_id,
+      under_prop.player_name,
+      COALESCE(existing_prop.team, split_part(under_prop.matchup, ' at ', 1) || ' / ' || split_part(under_prop.matchup, ' at ', 2)),
+      'NCAA',
+      COALESCE(existing_prop.position, CASE
+        WHEN under_prop.market = 'player_pass_yds' OR under_prop.market = 'player_pass_tds' THEN 'QB'
+        WHEN under_prop.market = 'player_rush_yds' THEN 'RB'
+        ELSE 'WR'
+      END),
+      CASE under_prop.market
+        WHEN 'player_pass_yds' THEN 'Passing Yds'
+        WHEN 'player_pass_tds' THEN 'Passing TDs'
+        WHEN 'player_rush_yds' THEN 'Rushing Yds'
+        WHEN 'player_receptions' THEN 'Receptions'
+        WHEN 'player_reception_yds' THEN 'Receiving Yds'
+        ELSE under_prop.market
+      END,
+      under_prop.line,
+      under_prop.bookmaker,
+      COALESCE(under_prop.odds::text, '-110'),
+      under_prop.commence_time,
+      'odds_api',
+      'under',
+      1,
+      COALESCE(existing_prop.roster_verified, FALSE),
+      COALESCE(existing_prop."marketScore", 52)
+    FROM ranked_unders under_prop
+    LEFT JOIN app_props existing_prop
+      ON lower(existing_prop.player) = lower(under_prop.player_name)
+     AND existing_prop."propType" = CASE under_prop.market
+       WHEN 'player_pass_yds' THEN 'Passing Yds'
+       WHEN 'player_pass_tds' THEN 'Passing TDs'
+       WHEN 'player_rush_yds' THEN 'Rushing Yds'
+       WHEN 'player_receptions' THEN 'Receptions'
+       WHEN 'player_reception_yds' THEN 'Receiving Yds'
+       ELSE under_prop.market
+     END
+    WHERE under_prop.bookmaker_rank = 1
+      AND under_prop.line IS NOT NULL
+    ON CONFLICT (external_id) DO UPDATE SET
+      "sportsbookLine" = EXCLUDED."sportsbookLine",
+      sportsbook = EXCLUDED.sportsbook,
+      odds = EXCLUDED.odds,
+      "gameTime" = EXCLUDED."gameTime",
+      team = EXCLUDED.team,
+      roster_verified = EXCLUDED.roster_verified
+  `;
 
   return true;
 }

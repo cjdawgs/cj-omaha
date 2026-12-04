@@ -609,7 +609,12 @@ export default function Home() {
                     <th className="py-3.5 px-4">Player</th>
                     <th className="py-3.5 px-4">Prop</th>
                       <th className="py-3.5 px-4">Exact Line</th>
-                      <th className="py-3.5 px-4">Direction</th>
+                      <th
+                        className="py-3.5 px-4"
+                        title="Explains the bet outcome: an Over wins above the listed line; an Under wins below it. The price is the American-odds return."
+                      >
+                        Direction / win condition
+                      </th>
                       <th className="py-3.5 px-4">Model 3.2</th>
                       <th className="py-3.5 px-4">Evidence</th>
                       <th className="py-3.5 px-4">Sportsbook</th>
@@ -628,29 +633,54 @@ export default function Home() {
                       <tr key={prop.id} className="hover:bg-slate-800/40">
                           <td
                             className="py-3.5 px-4 font-bold text-slate-400 group relative"
-                            title={`Rank ${index + 1} of ${rankedProps.length}; sorted by Model 3.2 score descending. Score: ${prop.modelScore}/100. Ties retain source order.`}
                           >
                             <span className="cursor-help border-b border-dotted border-slate-600">
                               {index + 1}
                             </span>
-                            <span className="pointer-events-none absolute left-2 top-8 z-50 hidden group-hover:block w-72 rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl">
-                              Rank {index + 1} of {rankedProps.length} after current sport, date, time-slot, and search filters.
-                              {' '}Rows are sorted by Model 3.2 readiness/model score descending. This row scored {prop.modelScore}/100;
-                              ties retain their fetched order from the data source.
+                            <span className="pointer-events-none absolute left-2 top-8 z-50 hidden group-hover:block w-[420px] rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl">
+                              <strong className="text-slate-100">Rank #{index + 1} · Model 3.2 {prop.modelScore}/100</strong>
+                              <span className="block mt-1 text-slate-400">
+                                Ranked against {rankedProps.length} rows after sport, date, slot, and search filters.
+                                Each point below is that input&apos;s contribution to the 100-point total.
+                              </span>
+                              <span className="grid grid-cols-2 gap-x-4 gap-y-1 mt-2">
+                                {prop.componentDetails.map((component) => (
+                                  <span
+                                    key={component.key}
+                                    className={component.status === 'missing' ? 'text-slate-600' : 'text-slate-200'}
+                                  >
+                                    {component.key}: {component.status === 'missing'
+                                      ? `missing (${component.weight}% weight)`
+                                      : `${component.value}/100 × ${component.weight}% = ${component.points} pts`}
+                                  </span>
+                                ))}
+                              </span>
+                              <span className="block mt-2 border-t border-slate-800 pt-2 text-slate-400">
+                                {prop.evidenceStatus.toUpperCase()} evidence. Exact line, roster, market consensus,
+                                CFBD metrics, and injury availability are shown in the Evidence column.
+                              </span>
                             </span>
                           </td>
                         <td className="py-3.5 px-4 font-bold text-slate-100">{prop.player} ({prop.team})</td>
                         <td className="py-3.5 px-4 text-slate-300">{prop.propType}</td>
                         <td className="py-3.5 px-4 text-slate-200">
-                          <span className="font-bold text-emerald-300">
-                            {prop.direction ? `${prop.direction === 'under' ? 'U-' : 'O-'}` : ''}
-                          </span>
-                          {prop.sportsbookLine} ({prop.sportsbook})
+                          {prop.sportsbookLine}
+                          {prop.direction && (
+                            <span className={`ml-1 text-[10px] font-semibold ${prop.direction === 'over' ? 'text-emerald-400' : 'text-red-400'}`}>
+                              ({prop.direction})
+                            </span>
+                          )}
+                          <span className="text-slate-500"> ({prop.sportsbook})</span>
                         </td>
                           <td className="py-3.5 px-4 font-bold text-slate-200">
                             {prop.direction
-                              ? `${prop.direction === 'over' ? 'O' : 'U'} ${prop.odds ?? ''}`.trim()
+                              ? `${prop.direction === 'over' ? 'Over' : 'Under'}: ${
+                                  prop.direction === 'over' ? 'player must finish above' : 'player must finish below'
+                                } ${prop.sportsbookLine}`
                               : 'NOT SET'}
+                            {prop.odds && (
+                              <span className="block text-[10px] font-normal text-slate-500">Market price: {prop.odds}</span>
+                            )}
                           </td>
                         <td className="py-3.5 px-4">
                           <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
