@@ -119,6 +119,77 @@ export async function ensureAppPropsTable() {
     )
   `;
   await sql`
+    CREATE TABLE IF NOT EXISTS ncaaf_team_matchup_metrics (
+      team_key TEXT NOT NULL,
+      season INTEGER NOT NULL,
+      cfbd_off_ppa NUMERIC,
+      cfbd_def_ppa NUMERIC,
+      cfbd_off_pass_ppa NUMERIC,
+      cfbd_def_pass_ppa NUMERIC,
+      cfbd_off_rush_ppa NUMERIC,
+      cfbd_def_rush_ppa NUMERIC,
+      cfbd_off_success_rate NUMERIC,
+      cfbd_def_success_rate NUMERIC,
+      cfbd_def_havoc_total NUMERIC,
+      cfbd_def_stuff_rate NUMERIC,
+      cfbd_explosiveness NUMERIC,
+      cfbd_pace_plays_per_game NUMERIC,
+      cfbd_sp_plus_rating NUMERIC,
+      cfbd_fpi_rating NUMERIC,
+      cfbd_talent_composite NUMERIC,
+      meta_source TEXT NOT NULL DEFAULT 'CFBD',
+      meta_synced_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (team_key, season)
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS ncaaf_game_environment (
+      odds_game_id TEXT PRIMARY KEY,
+      cfbd_game_id TEXT,
+      season INTEGER NOT NULL,
+      home_team_key TEXT NOT NULL,
+      away_team_key TEXT NOT NULL,
+      cfbd_spread NUMERIC,
+      cfbd_over_under NUMERIC,
+      cfbd_home_win_prob NUMERIC,
+      cfbd_venue_name TEXT,
+      cfbd_is_indoor BOOLEAN,
+      cfbd_latitude NUMERIC,
+      cfbd_longitude NUMERIC,
+      calc_home_implied_total NUMERIC,
+      calc_away_implied_total NUMERIC,
+      wx_temp_f NUMERIC,
+      wx_wind_speed_mph NUMERIC,
+      wx_wind_gusts_mph NUMERIC,
+      wx_precip_prob_pct NUMERIC,
+      calc_high_wind_flag INTEGER,
+      meta_wx_source TEXT NOT NULL DEFAULT 'Open-Meteo',
+      meta_synced_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS ncaaf_player_modeling_stats (
+      player_key TEXT NOT NULL,
+      season INTEGER NOT NULL,
+      prop_market TEXT NOT NULL,
+      cfbd_usage_overall NUMERIC,
+      cfbd_usage_pass NUMERIC,
+      cfbd_usage_rush NUMERIC,
+      cfbd_usage_third_down NUMERIC,
+      cfbd_returning_ppa_pct NUMERIC,
+      calc_l3_avg_stat NUMERIC,
+      calc_season_avg_stat NUMERIC,
+      calc_season_hit_rate_vs_line NUMERIC,
+      sdv_epa_per_play NUMERIC,
+      sdv_total_epa NUMERIC,
+      sdv_wpa NUMERIC,
+      sdv_qbr NUMERIC,
+      meta_sdv_source TEXT NOT NULL DEFAULT 'SportsDataverse',
+      meta_synced_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (player_key, season, prop_market)
+    )
+  `;
+  await sql`
     CREATE TABLE IF NOT EXISTS ncaaf_injuries (
       team TEXT NOT NULL,
       player_name TEXT NOT NULL,
@@ -240,6 +311,83 @@ export async function ensureAppPropsTable() {
       "gameTime" = EXCLUDED."gameTime",
       team = EXCLUDED.team,
       roster_verified = EXCLUDED.roster_verified
+  `;
+  await sql`
+    CREATE OR REPLACE VIEW vw_ncaaf_prop_modeling_features AS
+    SELECT
+      props.record_id AS odds_record_id,
+      props.game_id AS odds_game_id,
+      props.matchup AS odds_matchup,
+      props.commence_time AS odds_commence_time,
+      props.bookmaker AS odds_bookmaker,
+      props.player_name,
+      props.player_key,
+      props.market AS odds_market,
+      props.selection AS odds_selection,
+      props.line AS odds_line,
+      props.odds AS odds_price,
+      injury.status AS espn_injury_status,
+      injury.comment AS espn_injury_comment,
+      injury.updated_date AS espn_injury_updated_date,
+      player_model.cfbd_usage_overall,
+      player_model.cfbd_usage_pass,
+      player_model.cfbd_usage_rush,
+      player_model.cfbd_usage_third_down,
+      player_model.cfbd_returning_ppa_pct,
+      player_model.calc_l3_avg_stat,
+      player_model.calc_season_avg_stat,
+      player_model.calc_season_hit_rate_vs_line,
+      player_model.sdv_epa_per_play,
+      player_model.sdv_total_epa,
+      player_model.sdv_wpa,
+      player_model.sdv_qbr,
+      opponent.cfbd_def_ppa AS cfbd_opp_def_ppa,
+      opponent.cfbd_def_pass_ppa AS cfbd_opp_def_pass_ppa,
+      opponent.cfbd_def_rush_ppa AS cfbd_opp_def_rush_ppa,
+      opponent.cfbd_def_success_rate AS cfbd_opp_def_success_rate,
+      opponent.cfbd_def_havoc_total AS cfbd_opp_def_havoc_total,
+      opponent.cfbd_def_stuff_rate AS cfbd_opp_def_stuff_rate,
+      environment.cfbd_spread,
+      environment.cfbd_over_under,
+      environment.cfbd_home_win_prob,
+      environment.cfbd_venue_name,
+      environment.cfbd_is_indoor,
+      environment.wx_temp_f,
+      environment.wx_wind_speed_mph,
+      environment.wx_wind_gusts_mph,
+      environment.wx_precip_prob_pct,
+      environment.calc_home_implied_total,
+      environment.calc_away_implied_total,
+      environment.calc_high_wind_flag,
+      CASE
+        WHEN player_model.calc_l3_avg_stat IS NOT NULL AND props.line IS NOT NULL
+        THEN player_model.calc_l3_avg_stat - props.line
+      END AS calc_model_edge_delta,
+      CASE
+        WHEN player_model.calc_season_avg_stat IS NOT NULL AND props.line IS NOT NULL
+        THEN player_model.calc_season_avg_stat - props.line
+      END AS calc_season_edge_delta
+    FROM ncaaf_player_props props
+    LEFT JOIN LATERAL (
+      SELECT status, comment, updated_date
+      FROM ncaaf_injuries injury_row
+      WHERE injury_row.player_key = props.player_key
+      ORDER BY injury_row.updated_date DESC NULLS LAST
+      LIMIT 1
+    ) injury ON TRUE
+    LEFT JOIN ncaaf_player_modeling_stats player_model
+      ON player_model.player_key = props.player_key
+     AND player_model.prop_market = props.market
+    LEFT JOIN ncaaf_game_environment environment
+      ON environment.odds_game_id = props.game_id
+    LEFT JOIN ncaaf_team_matchup_metrics opponent
+      ON opponent.team_key = CASE
+        WHEN environment.home_team_key IS NOT NULL
+          AND lower(environment.home_team_key) = lower(split_part(props.matchup, ' at ', 1))
+        THEN environment.away_team_key
+        ELSE environment.home_team_key
+      END
+     AND opponent.season = EXTRACT(YEAR FROM props.commence_time)::integer
   `;
 
   return true;

@@ -95,6 +95,24 @@ interface ProviderUsage {
   frozen: boolean;
 }
 
+interface DataDictionaryEntry {
+  column_name: string;
+  source_system: string;
+  upstream_endpoint_or_method: string;
+  section_category: string;
+  description: string;
+  units: string;
+}
+
+interface ModelingSummary {
+  mode: 'quick' | 'full';
+  teams: number;
+  environments: number;
+  players: number;
+  odds_requests: number;
+  warnings: string[];
+}
+
 const getConfidenceTier = (score: number) => {
   if (score >= 70) return { label: 'Elite', color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 shadow-emerald-500/10' };
   if (score >= 65) return { label: 'High Confidence', color: 'bg-teal-500/20 text-teal-300 border-teal-500/40' };
@@ -192,6 +210,10 @@ export default function Home() {
   const [freezeCfbd, setFreezeCfbd] = useState(false);
   const [freezeEspn, setFreezeEspn] = useState(false);
   const [freezeStateLoaded, setFreezeStateLoaded] = useState(false);
+  const [dataDictionary, setDataDictionary] = useState<DataDictionaryEntry[]>([]);
+  const [showDataLegend, setShowDataLegend] = useState(false);
+  const [modelingSummary, setModelingSummary] = useState<ModelingSummary | null>(null);
+  const [isSyncingModeling, setIsSyncingModeling] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -333,6 +355,15 @@ export default function Home() {
   }, [freezeOdds, freezeCfbd, freezeEspn, freezeStateLoaded]);
 
   useEffect(() => {
+    void fetch('/api/ncaaf/data-dictionary')
+      .then((response) => response.json())
+      .then((data) => {
+        if (Array.isArray(data)) setDataDictionary(data);
+      })
+      .catch((error) => console.error('Failed to load data dictionary:', error));
+  }, []);
+
+  useEffect(() => {
     void fetchProps();
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchFeedCredits();
@@ -375,6 +406,56 @@ export default function Home() {
       });
     } finally {
       setIsSyncingNcaaf(false);
+    }
+  };
+
+  const syncModelingData = async (full: boolean) => {
+    setIsSyncingModeling(true);
+    try {
+      if (!full) {
+        const providerResponse = await fetch('/api/ncaaf/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            teamFilter: ncaafTeamFilter,
+            slateDate: selectedDate,
+            timeSlot: timeSlotFilter,
+            recentWindow,
+            freezeOdds: freezeOdds,
+            freezeCfbd: true,
+            freezeEspn: freezeEspn,
+          }),
+        });
+        const providerData = await providerResponse.json() as NcaafSyncSummary & { error?: string };
+        if (!providerResponse.ok) {
+          throw new Error(providerData.error || 'Props and injury quick sync failed');
+        }
+        setNcaafSummary(providerData);
+      }
+      const response = await fetch('/api/ncaaf/modeling', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          full,
+          season: new Date(selectedDate).getFullYear(),
+          slateDate: selectedDate,
+          teamFilter: ncaafTeamFilter,
+        }),
+      });
+      const data = await response.json() as ModelingSummary & { error?: string };
+      if (!response.ok) throw new Error(data.error || 'Modeling sync failed');
+      setModelingSummary(data);
+    } catch (error) {
+      setModelingSummary({
+        mode: full ? 'full' : 'quick',
+        teams: 0,
+        environments: 0,
+        players: 0,
+        odds_requests: 0,
+        warnings: [error instanceof Error ? error.message : 'Modeling sync failed'],
+      });
+    } finally {
+      setIsSyncingModeling(false);
     }
   };
 
@@ -663,17 +744,88 @@ export default function Home() {
                   >
                     {isSyncingNcaaf ? 'Syncing…' : 'Sync NCAAF Data'}
                   </button>
+                  <button
+                    type="button"
+                    disabled={isSyncingModeling}
+                    onClick={() => void syncModelingData(false)}
+                    className="bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px]"
+                    title="Refresh props, injuries, game lines, and kickoff weather"
+                  >
+                    {isSyncingModeling ? 'Syncing modeling…' : 'Quick Sync'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSyncingModeling}
+                    onClick={() => void syncModelingData(true)}
+                    className="bg-violet-500 hover:bg-violet-400 disabled:opacity-60 text-white font-bold px-3 py-1.5 rounded-lg text-[11px]"
+                    title="Rebuild CFBD advanced stats and SportsDataverse EPA metrics"
+                  >
+                    Full Modeling Sync
+                  </button>
                   <a
                     href="/api/ncaaf/export"
                     className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
                   >
                     Download CSV
                   </a>
+                  <a
+                    href="/api/ncaaf/modeling.csv"
+                    className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
+                  >
+                    Download Modeling CSV
+                  </a>
+                  <a
+                    href="/api/ncaaf/data-dictionary.csv"
+                    className="text-slate-400 hover:text-slate-200 text-[11px] underline"
+                  >
+                    Data dictionary CSV
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setShowDataLegend((value) => !value)}
+                    className="text-sky-300 hover:text-sky-200 text-[11px] font-semibold"
+                  >
+                    {showDataLegend ? 'Hide' : 'Show'} Data Sources & Column Legend
+                  </button>
                 </div>
                 {ncaafSummary?.warnings.length ? (
                   <span className="text-[11px] text-amber-300 max-w-md" role="status">
                     {ncaafSummary.warnings.join(' ')}
                   </span>
+                ) : null}
+                {modelingSummary ? (
+                  <span className="text-[11px] text-slate-300 max-w-md">
+                    {modelingSummary.mode.toUpperCase()} modeling: {modelingSummary.teams} teams ·
+                    {' '}{modelingSummary.environments} games · {modelingSummary.players} players ·
+                    {' '}{modelingSummary.odds_requests} Odds requests.
+                    {modelingSummary.warnings.length ? ` Warnings: ${modelingSummary.warnings.join(' ')}` : ''}
+                  </span>
+                ) : null}
+                {showDataLegend ? (
+                  <details open className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3">
+                    <summary className="text-xs font-bold text-slate-200 cursor-pointer">
+                      Data Sources & Column Legend ({dataDictionary.length} fields)
+                    </summary>
+                    <div className="mt-3 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 max-h-80 overflow-auto">
+                      {Object.entries(
+                        Object.groupBy(dataDictionary, (entry) => entry.section_category)
+                      ).map(([category, entries]) => (
+                        <div key={category} className="rounded-lg border border-slate-800 p-2">
+                          <div className="text-[11px] font-bold text-sky-300 mb-2">{category}</div>
+                          {(entries ?? []).map((entry) => (
+                            <div
+                              key={entry.column_name}
+                              className="border-t border-slate-800 py-1.5 text-[10px] text-slate-400"
+                              title={`${entry.upstream_endpoint_or_method}; ${entry.units}`}
+                            >
+                              <span className="font-mono text-slate-200">{entry.column_name}</span>
+                              <span className="block">{entry.source_system}: {entry.description} ({entry.units})</span>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
                 ) : null}
               </div>
 
@@ -691,6 +843,12 @@ export default function Home() {
             <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
               <table className="w-full text-left border-collapse">
                 <thead>
+                  <tr className="border-b border-slate-800 bg-slate-950 text-[10px] font-bold uppercase tracking-wider">
+                    <th colSpan={2} className="px-4 py-2 text-slate-500">Evaluation</th>
+                    <th colSpan={2} className="px-4 py-2 text-emerald-300">Market Lines [ODDS]</th>
+                    <th colSpan={2} className="px-4 py-2 text-violet-300">Model Edge [CFBD / SDV / CALC]</th>
+                    <th colSpan={3} className="px-4 py-2 text-sky-300">Status & Provenance [ESPN / ODDS / CFBD]</th>
+                  </tr>
                   <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] font-bold text-slate-400 uppercase">
                       <th className="py-3.5 px-4">Rank</th>
                     <th className="py-3.5 px-4">Player</th>
