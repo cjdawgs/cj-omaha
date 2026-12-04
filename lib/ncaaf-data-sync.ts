@@ -482,7 +482,7 @@ async function collectCfbdModelData(
     try {
       return await fetchJson(
         fetchImpl,
-        `${CFBD_BASE_URL}/stats/player/game?year=${season}&week=${week}&seasonType=regular`,
+        `${CFBD_BASE_URL}/games/players?year=${season}&week=${week}&seasonType=regular`,
         { headers },
         60_000
       );
@@ -496,22 +496,44 @@ async function collectCfbdModelData(
   for (const [index, result] of weekResults.entries()) {
     const week = completedWeeks[index];
     for (const item of (result?.data as Array<Record<string, unknown>> | undefined) ?? []) {
-      const playerName = String(item.player ?? item.playerName ?? '');
-      const team = String(item.team ?? '');
-      const statValue = asNumber(item.stat ?? item.statValue);
-      if (!playerName || !team || statValue === null) continue;
-      gameStats.push({
-        game_id: String(item.gameId ?? item.id ?? `${season}-${week}-${team}-${playerName}`),
-        game_date: item.startDate ? String(item.startDate).slice(0, 10) : null,
-        week,
-        player_name: playerName,
-        player_key: normalize_player_key(playerName),
-        team,
-        category: String(item.category ?? item.statCategory ?? 'other'),
-        stat_type: String(item.statType ?? 'value'),
-        stat_value: statValue,
-        season,
-      });
+      const gameId = String(item.gameId ?? item.id ?? `${season}-${week}`);
+      const gameDate = item.startDate ? String(item.startDate).slice(0, 10) : null;
+      const teams = Array.isArray(item.teams)
+        ? item.teams as Array<Record<string, unknown>>
+        : [item];
+      for (const teamEntry of teams) {
+        const team = String(teamEntry.team ?? teamEntry.school ?? '');
+        const players = Array.isArray(teamEntry.players)
+          ? teamEntry.players as Array<Record<string, unknown>>
+          : Array.isArray(teamEntry.athletes)
+            ? teamEntry.athletes as Array<Record<string, unknown>>
+            : [];
+        for (const player of players) {
+          const playerName = String(player.player ?? player.name ?? player.displayName ?? '');
+          if (!playerName || !team) continue;
+          const stats = Array.isArray(player.stats)
+            ? player.stats as Array<Record<string, unknown>>
+            : Array.isArray(player.statline)
+              ? player.statline as Array<Record<string, unknown>>
+              : [player];
+          for (const stat of stats) {
+            const statValue = asNumber(stat.stat ?? stat.value ?? stat.statValue);
+            if (statValue === null) continue;
+            gameStats.push({
+              game_id: gameId,
+              game_date: gameDate,
+              week,
+              player_name: playerName,
+              player_key: normalize_player_key(playerName),
+              team,
+              category: String(stat.category ?? stat.statCategory ?? player.category ?? 'other'),
+              stat_type: String(stat.statType ?? stat.type ?? 'value'),
+              stat_value: statValue,
+              season,
+            });
+          }
+        }
+      }
     }
   }
 
