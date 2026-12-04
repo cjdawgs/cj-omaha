@@ -10,6 +10,7 @@ import {
   NCAA_MODEL_3_2_WEIGHTS,
   calculateNcaaModel3_2,
 } from '@/lib/ncaa-model';
+import { parseImportedProps } from '@/lib/slate-import';
 
 interface PropRecord {
   id: number;
@@ -73,6 +74,8 @@ export default function Home() {
   
   const [searchQuery, setSearchQuery] = useState('');
   const [isSuccessToast, setIsSuccessToast] = useState(false);
+  const [clipboardText, setClipboardText] = useState('');
+  const [importStatus, setImportStatus] = useState('');
 
   // Form State
   const [formData, setFormData] = useState({
@@ -90,6 +93,75 @@ export default function Home() {
     marketScore: 80,
     gameTime: ''
   });
+
+  const readClipboard = async () => {
+    setImportStatus('');
+
+    if (!navigator.clipboard?.readText) {
+      setImportStatus('Automatic clipboard reading is unavailable. Paste directly into this box with Ctrl/Cmd+V.');
+      return;
+    }
+
+    try {
+      const text = await navigator.clipboard.readText();
+      setClipboardText(text);
+      setImportStatus(text ? 'Clipboard loaded. Review it below, then load or import.' : 'The clipboard is empty.');
+    } catch (error) {
+      console.error('Unable to read clipboard:', error);
+      setImportStatus('Automatic clipboard reading is blocked by the browser. Focus this box and press Ctrl/Cmd+V; no permission prompt is required.');
+    }
+  };
+
+  const loadImportedProp = () => {
+    const imported = parseImportedProps(clipboardText);
+    if (imported.length === 0) {
+      setImportStatus('No valid prop found. Use tab-, pipe-, or comma-separated columns.');
+      return;
+    }
+
+    const prop = imported[0];
+    setFormData({
+      player: prop.player,
+      team: prop.team,
+      league: prop.league === 'NFL' ? 'NFL' : 'NCAA',
+      position: prop.position,
+      propType: prop.propType,
+      sportsbookLine: String(prop.sportsbookLine),
+      sportsbook: prop.sportsbook,
+      odds: prop.odds,
+      workloadScore: prop.workloadScore,
+      recentProdScore: prop.recentProdScore,
+      matchupScore: prop.matchupScore,
+      marketScore: prop.marketScore,
+      gameTime: prop.gameTime,
+    });
+    setImportStatus(`Loaded ${prop.player} into the form${imported.length > 1 ? ` (${imported.length} rows found)` : ''}.`);
+  };
+
+  const importAllProps = async () => {
+    const imported = parseImportedProps(clipboardText);
+    if (imported.length === 0) {
+      setImportStatus('No valid prop rows found. Check the column format and line values.');
+      return;
+    }
+
+    let importedCount = 0;
+    for (const prop of imported) {
+      try {
+        const res = await fetch('/api/props/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(prop),
+        });
+        if (res.ok) importedCount += 1;
+      } catch (error) {
+        console.error('Failed to import prop:', prop.player, error);
+      }
+    }
+
+    await fetchProps();
+    setImportStatus(`Imported ${importedCount} of ${imported.length} prop rows.`);
+  };
 
   const fetchProps = async () => {
     try {
@@ -358,6 +430,68 @@ export default function Home() {
 
         {activeTab === 'admin' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-5xl mx-auto">
+            {/* Clipboard Slate Import */}
+            <div className="md:col-span-2 bg-slate-900 border border-slate-800 p-6 rounded-xl space-y-4">
+              <div>
+                <h2 className="text-xl font-bold text-white">Import from Clipboard</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Paste tab-, pipe-, or comma-separated rows. A header row is recommended:
+                  Player, Team, League, Position, Prop Type, Sportsbook Line, Sportsbook, Odds, Kickoff.
+                </p>
+              </div>
+
+              <textarea
+                value={clipboardText}
+                onChange={(e) => {
+                  setClipboardText(e.target.value);
+                  setImportStatus('');
+                }}
+                onPaste={(event) => {
+                  event.preventDefault();
+                  const pastedText = event.clipboardData?.getData('text/plain') ?? '';
+                  setClipboardText(pastedText);
+                  setImportStatus(
+                    pastedText
+                      ? 'Pasted text added. Review it, then load or import.'
+                      : 'No text was found in the clipboard.'
+                  );
+                }}
+                rows={5}
+                placeholder={'Player\tTeam\tLeague\tPosition\tProp Type\tSportsbook Line\tSportsbook\tOdds\nCaleb Williams\tUSC\tNCAA\tQB\tPassing Yds\t285.5\tFanDuel\t-110'}
+                className="w-full resize-y bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500"
+              />
+
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={readClipboard}
+                  className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-4 py-2.5 rounded-lg text-xs border border-slate-700"
+                >
+                  Read Clipboard
+                </button>
+                <button
+                  type="button"
+                  onClick={loadImportedProp}
+                  className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold px-4 py-2.5 rounded-lg text-xs"
+                >
+                  Load First Row
+                </button>
+                <button
+                  type="button"
+                  onClick={importAllProps}
+                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-4 py-2.5 rounded-lg text-xs"
+                >
+                  Import All Rows
+                </button>
+              </div>
+
+              {importStatus && (
+                <p className="text-xs text-emerald-300" role="status">
+                  {importStatus}
+                </p>
+              )}
+            </div>
+
             {/* Model Weights Section */}
             <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl space-y-6">
               <h2 className="text-xl font-bold text-white flex items-center space-x-2">
