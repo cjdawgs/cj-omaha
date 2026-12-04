@@ -27,11 +27,22 @@ export async function GET() {
             'category', stat.category,
             'stat_type', stat.stat_type,
             'stat_value', stat.stat_value,
+            'percentile', stat.percentile,
             'season', stat.season
           )
           ORDER BY stat.category, stat.stat_type
         ) AS season_stats
-        FROM ncaaf_player_stats stat
+        FROM (
+          SELECT
+            source_stat.*,
+            ROUND(
+              PERCENT_RANK() OVER (
+                PARTITION BY source_stat.season, source_stat.category, source_stat.stat_type
+                ORDER BY source_stat.stat_value
+              )::numeric * 100
+            )::int AS percentile
+          FROM ncaaf_player_stats source_stat
+        ) stat
         WHERE stat.player_key = regexp_replace(
           regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
           '[^a-z0-9]',

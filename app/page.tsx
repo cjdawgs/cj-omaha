@@ -38,6 +38,7 @@ interface PropRecord {
     category: string;
     stat_type: string;
     stat_value: number;
+    percentile?: number;
     season: number;
   }>;
   weatherStatus?: string;
@@ -89,14 +90,32 @@ const calculatePropEdge = (prop: PropRecord) => {
   const matchup = prop.matchupScore == null ? undefined : Number(prop.matchupScore);
   const market = prop.marketScore == null ? undefined : Number(prop.marketScore);
   const line = Number(prop.sportsbookLine);
+  const statProfile = prop.propType.includes('Passing')
+    ? { category: 'passing', target: prop.propType.includes('TD') ? 'TD' : 'YDS', volume: 'ATT', efficiency: prop.propType.includes('TD') ? 'PCT' : 'YPA' }
+    : prop.propType.includes('Receiving') || prop.propType.includes('Receptions')
+      ? { category: 'receiving', target: prop.propType.includes('Receptions') ? 'REC' : 'YDS', volume: 'REC', efficiency: 'YPR' }
+      : { category: 'rushing', target: prop.propType.includes('TD') ? 'TD' : 'YDS', volume: 'CAR', efficiency: 'YPC' };
+  const getStatPercentile = (statType: string) =>
+    prop.seasonStats?.find((stat) =>
+      stat.category === statProfile.category && stat.stat_type === statType
+    )?.percentile;
+  const season = getStatPercentile(statProfile.target);
+  const roleHealthWorkload = getStatPercentile(statProfile.volume);
+  const opportunityEfficiency = getStatPercentile(statProfile.efficiency);
+  const positionMarketHistory = prop.bookmakers_count
+    ? Math.min(100, 40 + prop.bookmakers_count * 12)
+    : undefined;
 
   return calculateNcaaModel3_2({
     recent3: recentProd,
-    roleHealthWorkload: workload,
+    season,
+    positionMarketHistory,
+    roleHealthWorkload: workload ?? roleHealthWorkload,
     opponentDefense: matchup,
+    opportunityEfficiency,
     marketLineValue: market,
     exactLineVerified: Boolean(prop.sportsbook && Number.isFinite(line)),
-    injuryStatusVerified: prop.injuryStatus !== undefined,
+    injuryStatusVerified: Boolean(prop.injuryStatus),
     weatherVerified: prop.weatherStatus !== undefined,
     matchupVerified: prop.matchupStatus !== undefined,
     roleVerified: prop.roster_verified === true || prop.roleStatus !== undefined,
@@ -348,7 +367,8 @@ export default function Home() {
       const calc = calculatePropEdge(prop);
       const isMarketOnly = prop.recentProdScore == null
         && prop.workloadScore == null
-        && prop.matchupScore == null;
+        && prop.matchupScore == null
+        && !prop.seasonStats?.length;
       return {
         ...prop,
         ...calc,
@@ -655,9 +675,26 @@ export default function Home() {
                                   </span>
                                 ))}
                               </span>
+                              {prop.seasonStats?.length ? (
+                                <span className="block mt-2 border-t border-slate-800 pt-2">
+                                  <strong className="text-slate-100">CFBD evidence used:</strong>
+                                  <span className="block mt-1 text-slate-400">
+                                    {prop.seasonStats
+                                      .filter((stat) =>
+                                        ['YDS', 'TD', 'ATT', 'CAR', 'REC', 'PCT', 'YPA', 'YPC', 'YPR'].includes(stat.stat_type)
+                                      )
+                                      .slice(0, 14)
+                                      .map((stat) =>
+                                        `${stat.category} ${stat.stat_type}: ${stat.stat_value} (${stat.percentile ?? '—'}th percentile)`
+                                      )
+                                      .join(' · ')}
+                                  </span>
+                                </span>
+                              ) : null}
                               <span className="block mt-2 border-t border-slate-800 pt-2 text-slate-400">
-                                {prop.evidenceStatus.toUpperCase()} evidence. Exact line, roster, market consensus,
-                                CFBD metrics, and injury availability are shown in the Evidence column.
+                                {prop.evidenceStatus.toUpperCase()} evidence. The score is an evidence/readiness
+                                ranking, not a guaranteed hit rate. Missing recent games, opponent defense,
+                                weather, pace, and situational data reduce the score.
                               </span>
                             </span>
                           </td>
