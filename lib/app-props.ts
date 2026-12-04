@@ -176,16 +176,21 @@ export async function ensureAppPropsTable() {
       COALESCE(existing_prop.roster_verified, FALSE),
       COALESCE(existing_prop."marketScore", 52)
     FROM ranked_unders under_prop
-    LEFT JOIN app_props existing_prop
-      ON lower(existing_prop.player) = lower(under_prop.player_name)
-     AND existing_prop."propType" = CASE under_prop.market
-       WHEN 'player_pass_yds' THEN 'Passing Yds'
-       WHEN 'player_pass_tds' THEN 'Passing TDs'
-       WHEN 'player_rush_yds' THEN 'Rushing Yds'
-       WHEN 'player_receptions' THEN 'Receptions'
-       WHEN 'player_reception_yds' THEN 'Receiving Yds'
-       ELSE under_prop.market
-     END
+    LEFT JOIN LATERAL (
+      SELECT candidate.team, candidate.position, candidate.roster_verified, candidate."marketScore"
+      FROM app_props candidate
+      WHERE lower(candidate.player) = lower(under_prop.player_name)
+        AND candidate."propType" = CASE under_prop.market
+          WHEN 'player_pass_yds' THEN 'Passing Yds'
+          WHEN 'player_pass_tds' THEN 'Passing TDs'
+          WHEN 'player_rush_yds' THEN 'Rushing Yds'
+          WHEN 'player_receptions' THEN 'Receptions'
+          WHEN 'player_reception_yds' THEN 'Receiving Yds'
+          ELSE under_prop.market
+        END
+      ORDER BY candidate.id DESC
+      LIMIT 1
+    ) existing_prop ON TRUE
     WHERE under_prop.bookmaker_rank = 1
       AND under_prop.line IS NOT NULL
     ON CONFLICT (external_id) DO UPDATE SET
