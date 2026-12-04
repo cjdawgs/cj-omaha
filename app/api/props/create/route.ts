@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { ensureAppPropsTable } from '@/lib/app-props';
 
 export async function POST(request: Request) {
   if (!sql) {
@@ -17,28 +18,10 @@ export async function POST(request: Request) {
       workloadScore, recentProdScore, matchupScore, marketScore 
     } = body;
 
-    await sql`
-      CREATE TABLE IF NOT EXISTS props (
-        id SERIAL PRIMARY KEY,
-        player VARCHAR(100) NOT NULL,
-        team VARCHAR(20) NOT NULL,
-        league VARCHAR(20) NOT NULL,
-        position VARCHAR(20) DEFAULT 'ATH',
-        "propType" VARCHAR(50) NOT NULL,
-        "sportsbookLine" NUMERIC NOT NULL,
-        sportsbook VARCHAR(50) DEFAULT 'FanDuel',
-        odds VARCHAR(20) DEFAULT '-110',
-        "workloadScore" NUMERIC,
-        "recentProdScore" NUMERIC,
-        "matchupScore" NUMERIC,
-        "marketScore" NUMERIC,
-        "gameTime" TIMESTAMP WITH TIME ZONE,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      );
-    `;
+    await ensureAppPropsTable();
 
     const newProp = await sql`
-      INSERT INTO props (
+      INSERT INTO app_props (
         player, team, league, position, "propType", "sportsbookLine",
         sportsbook, odds, "workloadScore", "recentProdScore", "matchupScore",
         "marketScore", "gameTime"

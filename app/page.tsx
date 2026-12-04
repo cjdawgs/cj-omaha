@@ -76,6 +76,8 @@ export default function Home() {
   const [isSuccessToast, setIsSuccessToast] = useState(false);
   const [clipboardText, setClipboardText] = useState('');
   const [importStatus, setImportStatus] = useState('');
+  const [slateStatus, setSlateStatus] = useState('');
+  const [isLoadingSlate, setIsLoadingSlate] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -176,7 +178,6 @@ export default function Home() {
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchProps();
   }, []);
 
@@ -340,21 +341,33 @@ export default function Home() {
 
                 {/* Auto-Load Slate Button */}
                 <button
+                  disabled={isLoadingSlate}
                   onClick={async () => {
+                    setIsLoadingSlate(true);
+                    setSlateStatus('');
                     try {
                       const res = await fetch(`/api/slate/autoload?league=${leagueFilter}&date=${selectedDate}`);
                       const data = await res.json();
-                      if (data.success) {
+                      if (res.ok && data.success) {
                         await fetchProps();
+                        setSlateStatus(data.message || `Loaded ${data.count || 0} current props.`);
+                      } else {
+                        setSlateStatus(data.message || data.error || 'Unable to load the current slate.');
                       }
                     } catch (err) {
                       console.error('Error auto-loading slate:', err);
+                      setSlateStatus('Unable to reach the live odds feed. Please try again.');
+                    } finally {
+                      setIsLoadingSlate(false);
                     }
                   }}
-                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-all shadow-lg shadow-emerald-500/20"
+                  className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-all shadow-lg shadow-emerald-500/20"
                 >
-                  ⚡ Auto-Load Slate Games
+                  {isLoadingSlate ? 'Loading current props...' : '⚡ Auto-Load Current Props'}
                 </button>
+                {slateStatus && (
+                  <span className="text-xs text-slate-300" role="status">{slateStatus}</span>
+                )}
               </div>
 
               {/* Player Search Bar */}
