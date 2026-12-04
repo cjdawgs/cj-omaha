@@ -166,7 +166,10 @@ async function fetchJson(
   url: string,
   init?: RequestInit
 ): Promise<{ response: Response; data: unknown }> {
-  const response = await fetchImpl(url, init);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20_000);
+  const response = await fetchImpl(url, { ...init, signal: controller.signal })
+    .finally(() => clearTimeout(timeout));
   if (!response.ok) {
     const message = (await response.text()).slice(0, 500);
     throw new Error(`${response.status} ${response.statusText}: ${message}`);
@@ -199,8 +202,8 @@ async function collectOddsProps(
   const events = (data as OddsEvent[]).filter((event) =>
     matchesTeamFilter(event, filters)
   );
-  for (const event of events) {
-    requests += 1;
+  requests += events.length;
+  const eventResults = await Promise.all(events.map(async (event) => {
     try {
       const { response, data: eventData } = await fetchJson(
         fetchImpl,
@@ -208,8 +211,6 @@ async function collectOddsProps(
       );
       const lastCost = asNumber(response.headers.get('x-requests-last'));
       const remaining = asNumber(response.headers.get('x-requests-remaining'));
-      creditsSpent += lastCost ?? 0;
-      creditsRemaining = remaining ?? creditsRemaining;
       const eventOdds = eventData as OddsEvent;
       for (const bookmaker of eventOdds.bookmakers ?? []) {
         for (const market of bookmaker.markets ?? []) {
@@ -235,11 +236,21 @@ async function collectOddsProps(
           }
         }
       }
+      return {
+        creditsSpent: lastCost ?? 0,
+        creditsRemaining: remaining,
+      };
     } catch (error) {
       warnings.push(
         `Odds data unavailable for ${event.away_team} at ${event.home_team}: ${error instanceof Error ? error.message : String(error)}`
       );
+      return { creditsSpent: 0, creditsRemaining: null };
     }
+  }));
+
+  for (const result of eventResults) {
+    creditsSpent += result.creditsSpent;
+    creditsRemaining = result.creditsRemaining ?? creditsRemaining;
   }
 
   if (filters.length > 0 && events.length === 0) {
@@ -449,17 +460,20 @@ async function persistNcaafDatasets(
   if (!sql) throw new Error('DATABASE_URL is not configured');
   await ensureAppPropsTable();
 
-  for (const prop of data.props) {
+  if (data.props.length > 0) {
     await sql`
       INSERT INTO ncaaf_player_props (
         record_id, game_id, matchup, commence_time, bookmaker,
         player_name, player_key, market, selection, line, odds
       )
-      VALUES (
-        ${prop.record_id}, ${prop.game_id}, ${prop.matchup},
-        ${prop.commence_time}, ${prop.bookmaker}, ${prop.player_name},
-        ${prop.player_key}, ${prop.market}, ${prop.selection},
-        ${prop.line}, ${prop.odds}
+      SELECT
+        item.record_id, item.game_id, item.matchup, item.commence_time::timestamptz,
+        item.bookmaker, item.player_name, item.player_key, item.market,
+        item.selection, item.line::numeric, item.odds::integer
+      FROM jsonb_to_recordset(${JSON.stringify(data.props)}::jsonb) AS item(
+        record_id text, game_id text, matchup text, commence_time text,
+        bookmaker text, player_name text, player_key text, market text,
+        selection text, line numeric, odds integer
       )
       ON CONFLICT (record_id) DO UPDATE SET
         fetched_at = CURRENT_TIMESTAMP,
@@ -474,16 +488,21 @@ async function persistNcaafDatasets(
         odds = EXCLUDED.odds
     `;
   }
-  for (const stat of data.stats) {
+
+  if (data.stats.length > 0) {
     await sql`
       INSERT INTO ncaaf_player_stats (
         player_id, player_name, player_key, team, conference,
         category, stat_type, stat_value, season
       )
-      VALUES (
-        ${stat.player_id}, ${stat.player_name}, ${stat.player_key},
-        ${stat.team}, ${stat.conference}, ${stat.category},
-        ${stat.stat_type}, ${stat.stat_value}, ${stat.season}
+      SELECT
+        item.player_id, item.player_name, item.player_key, item.team,
+        item.conference, item.category, item.stat_type,
+        item.stat_value::numeric, item.season::integer
+      FROM jsonb_to_recordset(${JSON.stringify(data.stats)}::jsonb) AS item(
+        player_id text, player_name text, player_key text, team text,
+        conference text, category text, stat_type text, stat_value numeric,
+        season integer
       )
       ON CONFLICT (player_key, season, category, stat_type) DO UPDATE SET
         player_id = EXCLUDED.player_id,
@@ -493,15 +512,18 @@ async function persistNcaafDatasets(
         stat_value = EXCLUDED.stat_value
     `;
   }
-  for (const injury of data.injuries) {
+
+  if (data.injuries.length > 0) {
     await sql`
       INSERT INTO ncaaf_injuries (
         team, player_name, player_key, position, status, comment, updated_date
       )
-      VALUES (
-        ${injury.team}, ${injury.player_name}, ${injury.player_key},
-        ${injury.position}, ${injury.status}, ${injury.comment},
-        ${injury.updated_date}
+      SELECT
+        item.team, item.player_name, item.player_key, item.position,
+        item.status, item.comment, item.updated_date::timestamptz
+      FROM jsonb_to_recordset(${JSON.stringify(data.injuries)}::jsonb) AS item(
+        team text, player_name text, player_key text, position text,
+        status text, comment text, updated_date text
       )
       ON CONFLICT (team, player_key) DO UPDATE SET
         player_name = EXCLUDED.player_name,
