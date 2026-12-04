@@ -250,9 +250,9 @@ async function syncGameEnvironment(
   scopedProps.forEach((prop) => {
     if (!eventIds.has(prop.odds_game_id)) eventIds.set(prop.odds_game_id, prop);
   });
-  const teams = [...new Set(scopedProps.flatMap((prop) =>
-    [prop.home_team, prop.away_team]
-  ))];
+  const teams = [...new Set(scopedProps
+    .map((prop) => prop.team)
+    .filter((team): team is string => Boolean(team)))];
   const venues = await fetchJson(
     `${CFBD_BASE_URL}/venues`,
     { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
@@ -340,7 +340,7 @@ async function syncGameEnvironment(
           ${spread}, ${total},
           ${numberValue(game?.homePregameWinProbability)},
           ${game?.venue ? String(game.venue) : null},
-          ${venue?.indoor === true},
+          ${typeof venue?.indoor === 'boolean' ? venue.indoor : null},
           ${latitude}, ${longitude}, ${implied.home}, ${implied.away},
           ${numberValue(weather?.temp)}, ${wind},
           ${numberValue(weather?.gusts)}, ${numberValue(weather?.precip)},
@@ -529,7 +529,9 @@ export async function syncModelingData(
   const slateDate = options.slateDate ?? new Date().toISOString().slice(0, 10);
   const warnings: string[] = [];
   const scopedProps = await getScopedProps(slateDate, options.teamFilter);
-  const teams = [...new Set(scopedProps.flatMap((prop) => [prop.home_team, prop.away_team]))];
+  const teams = [...new Set(scopedProps
+    .map((prop) => prop.team)
+    .filter((team): team is string => Boolean(team)))];
   const playerKeys = new Set(scopedProps.map((prop) => prop.player_key));
   const environments = await syncGameEnvironment(scopedProps, season, apiKey, warnings);
   let metricTeams = 0;
