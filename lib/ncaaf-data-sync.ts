@@ -755,28 +755,31 @@ async function persistNcaafDatasets(
     `;
   }
   if (gameStats.length > 0) {
-    await sql`
-      INSERT INTO ncaaf_player_game_stats (
-        game_id, game_date, week, player_name, player_key, team,
-        category, stat_type, stat_value, season
-      )
-      SELECT
-        item.game_id, item.game_date::date, item.week::integer,
-        item.player_name, item.player_key, item.team, item.category,
-        item.stat_type, item.stat_value::numeric, item.season::integer
-      FROM jsonb_to_recordset(${JSON.stringify(gameStats)}::jsonb) AS item(
-        game_id text, game_date text, week integer, player_name text,
-        player_key text, team text, category text, stat_type text,
-        stat_value numeric, season integer
-      )
-      ON CONFLICT (game_id, player_key, category, stat_type) DO UPDATE SET
-        game_date = EXCLUDED.game_date,
-        week = EXCLUDED.week,
-        player_name = EXCLUDED.player_name,
-        team = EXCLUDED.team,
-        stat_value = EXCLUDED.stat_value,
-        season = EXCLUDED.season
-    `;
+    for (let offset = 0; offset < gameStats.length; offset += 2500) {
+      const batch = gameStats.slice(offset, offset + 2500);
+      await sql`
+        INSERT INTO ncaaf_player_game_stats (
+          game_id, game_date, week, player_name, player_key, team,
+          category, stat_type, stat_value, season
+        )
+        SELECT
+          item.game_id, item.game_date::date, item.week::integer,
+          item.player_name, item.player_key, item.team, item.category,
+          item.stat_type, item.stat_value::numeric, item.season::integer
+        FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) AS item(
+          game_id text, game_date text, week integer, player_name text,
+          player_key text, team text, category text, stat_type text,
+          stat_value numeric, season integer
+        )
+        ON CONFLICT (game_id, player_key, category, stat_type) DO UPDATE SET
+          game_date = EXCLUDED.game_date,
+          week = EXCLUDED.week,
+          player_name = EXCLUDED.player_name,
+          team = EXCLUDED.team,
+          stat_value = EXCLUDED.stat_value,
+          season = EXCLUDED.season
+      `;
+    }
   }
   if (teamAnalytics.length > 0) {
     await sql`
