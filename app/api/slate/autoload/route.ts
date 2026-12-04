@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { ensureAppPropsTable } from '@/lib/app-props';
+import { getDateInTimeZone } from '@/lib/slates';
 
 interface OddsOutcome {
   name: string;
@@ -29,10 +30,21 @@ interface OddsEvent {
   bookmakers?: OddsBookmaker[];
 }
 
+interface CreditUsage {
+  spent: number;
+  used: number | null;
+  remaining: number | null;
+  lastRequest: number;
+}
+
 const marketDetails: Record<string, { propType: string; position: string }> = {
   player_pass_yds: { propType: 'Passing Yds', position: 'QB' },
+  player_pass_tds: { propType: 'Passing TDs', position: 'QB' },
+  player_pass_attempts: { propType: 'Pass Attempts', position: 'QB' },
+  player_pass_completions: { propType: 'Pass Completions', position: 'QB' },
   player_rush_yds: { propType: 'Rushing Yds', position: 'RB' },
   player_reception_yds: { propType: 'Receiving Yds', position: 'WR' },
+  player_receptions: { propType: 'Receptions', position: 'WR' },
 };
 
 const getSportKeys = (league: string) => {
@@ -45,6 +57,98 @@ const getSportKeys = (league: string) => {
   }
   return [{ league: 'NCAA', key: 'americanfootball_ncaaf' }];
 };
+
+const normalizePlayerName = (name: string) =>
+  name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+const readCreditHeaders = (response: Response): CreditUsage => {
+  const lastRequest = Number(response.headers.get('x-requests-last') ?? 0);
+  return {
+    spent: Number.isFinite(lastRequest) ? lastRequest : 0,
+    used: Number(response.headers.get('x-requests-used')) || null,
+    remaining: Number(response.headers.get('x-requests-remaining')) || null,
+    lastRequest: Number.isFinite(lastRequest) ? lastRequest : 0,
+  };
+};
+
+const median = (values: number[]) => {
+  const sorted = [...values].sort((left, right) => left - right);
+  if (sorted.length === 0) return 0;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[middle - 1] + sorted[middle]) / 2
+    : sorted[middle];
+};
+
+interface EspnCompetitor {
+  team: {
+    id: string;
+    displayName: string;
+    abbreviation?: string;
+  };
+}
+
+interface EspnEvent {
+  name: string;
+  competitions: Array<{
+    competitors: EspnCompetitor[];
+  }>;
+}
+
+interface EspnAthlete {
+  displayName: string;
+  position?: {
+    abbreviation?: string;
+  };
+}
+
+interface PlayerDetails {
+  team: string;
+  position: string;
+}
+
+async function getRosterDetails(
+  league: string,
+  date: string,
+  events: OddsEvent[]
+): Promise<Map<string, PlayerDetails>> {
+  const details = new Map<string, PlayerDetails>();
+  const espnSport = league === 'NFL' ? 'football/nfl' : 'football/college-football';
+  const dateKey = date.replaceAll('-', '');
+  const scoreboardResponse = await fetch(
+    `https://site.api.espn.com/apis/site/v2/sports/${espnSport}/scoreboard?dates=${dateKey}&limit=100`,
+    { next: { revalidate: 300 } }
+  );
+  if (!scoreboardResponse.ok) return details;
+
+  const scoreboard = await scoreboardResponse.json() as { events?: EspnEvent[] };
+  const eventTeams = new Set(events.flatMap((event) => [event.home_team, event.away_team]));
+  const teams = (scoreboard.events ?? [])
+    .flatMap((event) => event.competitions[0]?.competitors ?? [])
+    .filter((competitor) => eventTeams.has(competitor.team.displayName));
+
+  await Promise.all(teams.map(async (competitor) => {
+    const rosterResponse = await fetch(
+      `https://site.api.espn.com/apis/site/v2/sports/${espnSport}/teams/${competitor.team.id}/roster?season=${date.slice(0, 4)}`,
+      { next: { revalidate: 3600 } }
+    );
+    if (!rosterResponse.ok) return;
+
+    const roster = await rosterResponse.json() as {
+      athletes?: Array<{ items?: EspnAthlete[] }>;
+    };
+    for (const group of roster.athletes ?? []) {
+      for (const athlete of group.items ?? []) {
+        details.set(normalizePlayerName(athlete.displayName), {
+          team: competitor.team.abbreviation || competitor.team.displayName,
+          position: athlete.position?.abbreviation || 'ATH',
+        });
+      }
+    }
+  }));
+
+  return details;
+}
 
 export async function GET(request: Request) {
   if (!sql) {
@@ -68,15 +172,22 @@ export async function GET(request: Request) {
         ? await sql`
             SELECT count(*)::int AS count
             FROM app_props
-            WHERE "gameTime"::date = ${date}::date
+              WHERE ("gameTime" AT TIME ZONE 'America/New_York')::date = ${date}::date
           `
         : await sql`
             SELECT count(*)::int AS count
             FROM app_props
             WHERE league = ${league}
-              AND "gameTime"::date = ${date}::date
+              AND ("gameTime" AT TIME ZONE 'America/New_York')::date = ${date}::date
           `;
       const count = cachedProps[0]?.count ?? 0;
+      const syncRows = await sql`
+        SELECT credits_spent, credits_used, credits_remaining,
+          last_request_credits, refreshed_at
+        FROM app_feed_syncs
+        ORDER BY refreshed_at DESC
+        LIMIT 1
+      `;
 
       return NextResponse.json({
         success: true,
@@ -85,6 +196,7 @@ export async function GET(request: Request) {
         message: count > 0
           ? `Showing ${count} current Neon props. Configure ODDS_API_KEY in Vercel to refresh live.`
           : 'No stored props are available yet. Configure ODDS_API_KEY in Vercel to enable live loading.',
+        credits: syncRows[0] ?? null,
       });
     }
 
@@ -100,7 +212,16 @@ export async function GET(request: Request) {
       sportsbook: string;
       odds: string;
       gameTime: string;
+      bookmakerCount: number;
+      consensusLine: number;
+      rosterVerified: boolean;
+      marketScore: number;
+      direction: 'over';
     }> = [];
+    let creditsSpent = 0;
+    let creditsUsed: number | null = null;
+    let creditsRemaining: number | null = null;
+    let lastRequestCredits = 0;
 
     for (const sport of getSportKeys(league)) {
       const eventsResponse = await fetch(
@@ -110,11 +231,17 @@ export async function GET(request: Request) {
       if (!eventsResponse.ok) {
         throw new Error(`Odds API events request failed with ${eventsResponse.status}`);
       }
+      const eventCredits = readCreditHeaders(eventsResponse);
+      creditsSpent += eventCredits.spent;
+      creditsUsed = eventCredits.used;
+      creditsRemaining = eventCredits.remaining;
+      lastRequestCredits = eventCredits.lastRequest;
 
       const events = await eventsResponse.json() as OddsEvent[];
       const selectedEvents = events.filter((event) =>
-        event.commence_time.slice(0, 10) === date
+        getDateInTimeZone(event.commence_time) === date
       );
+      const rosterDetails = await getRosterDetails(sport.league, date, selectedEvents);
 
       for (const event of selectedEvents) {
         const oddsResponse = await fetch(
@@ -124,72 +251,165 @@ export async function GET(request: Request) {
         if (!oddsResponse.ok) {
           throw new Error(`Odds API market request failed with ${oddsResponse.status}`);
         }
+        const oddsCredits = readCreditHeaders(oddsResponse);
+        creditsSpent += oddsCredits.spent;
+        creditsUsed = oddsCredits.used;
+        creditsRemaining = oddsCredits.remaining;
+        lastRequestCredits = oddsCredits.lastRequest;
 
         const eventOdds = await oddsResponse.json() as OddsEvent;
-        const bookmaker = eventOdds.bookmakers?.find((candidate) =>
-          candidate.markets.some((market) => market.outcomes.length > 0)
+        const bookmakers = [...(eventOdds.bookmakers ?? [])].sort((left, right) =>
+          Number(right.key === 'fanduel') - Number(left.key === 'fanduel')
         );
-        if (!bookmaker) continue;
+        const playerMarkets = new Map<string, {
+          details: { propType: string; position: string };
+          outcome: OddsOutcome;
+          bookmaker: OddsBookmaker;
+          bookmakerKeys: Set<string>;
+          points: number[];
+        }>();
 
-        for (const market of bookmaker.markets) {
-          const details = marketDetails[market.key];
-          if (!details) continue;
+        for (const bookmaker of bookmakers) {
+          for (const market of bookmaker.markets) {
+            const details = marketDetails[market.key];
+            if (!details) continue;
 
-          const players = new Map<string, OddsOutcome>();
-          for (const outcome of market.outcomes) {
-            if (outcome.name.toLowerCase() !== 'over' || !outcome.description) continue;
-            players.set(outcome.description, outcome);
+            for (const outcome of market.outcomes) {
+              if (outcome.name.toLowerCase() !== 'over' || !outcome.description) continue;
+              const key = `${market.key}:${normalizePlayerName(outcome.description)}`;
+              const current = playerMarkets.get(key);
+              if (!current) {
+                playerMarkets.set(key, {
+                  details,
+                  outcome,
+                  bookmaker,
+                  bookmakerKeys: new Set([bookmaker.key]),
+                  points: [outcome.point],
+                });
+              } else {
+                current.bookmakerKeys.add(bookmaker.key);
+                current.points.push(outcome.point);
+              }
+            }
           }
+        }
 
-          for (const [player, outcome] of players) {
-            importedProps.push({
-              externalId: `${event.id}:${bookmaker.key}:${market.key}:${player}`,
-              player,
-              team: 'TBD',
-              league: sport.league,
-              position: details.position,
-              propType: details.propType,
-              sportsbookLine: outcome.point,
-              sportsbook: bookmaker.title,
-              odds: String(outcome.price),
-              gameTime: event.commence_time,
-            });
-          }
+        for (const [
+          marketPlayerKey,
+          { details, outcome, bookmaker, bookmakerKeys, points },
+        ] of playerMarkets) {
+          const player = outcome.description as string;
+          const rosterPlayer = rosterDetails.get(normalizePlayerName(player));
+          importedProps.push({
+            externalId: `${event.id}:${marketPlayerKey}`,
+            player,
+            team: rosterPlayer?.team || `${event.away_team} / ${event.home_team}`,
+            league: sport.league,
+            position: rosterPlayer?.position || details.position,
+            propType: details.propType,
+            sportsbookLine: outcome.point,
+            sportsbook: bookmaker.title,
+            odds: String(outcome.price),
+            gameTime: event.commence_time,
+            bookmakerCount: bookmakerKeys.size,
+            consensusLine: median(points),
+            rosterVerified: Boolean(rosterPlayer),
+            marketScore: Math.min(100, 40 + bookmakerKeys.size * 12),
+            direction: 'over',
+          });
         }
       }
     }
 
     if (importedProps.length === 0) {
+      await sql`
+        INSERT INTO app_feed_syncs (
+          league, slate_date, props_count, credits_spent, credits_used,
+          credits_remaining, last_request_credits
+        )
+        VALUES (
+          ${league}, ${date}, 0, ${creditsSpent}, ${creditsUsed},
+          ${creditsRemaining}, ${lastRequestCredits}
+        )
+      `;
       return NextResponse.json({
         success: true,
         count: 0,
         message: `No current player props were published for ${league} on ${date}.`,
+        credits: {
+          credits_spent: creditsSpent,
+          credits_used: creditsUsed,
+          credits_remaining: creditsRemaining,
+          last_request_credits: lastRequestCredits,
+        },
       });
+    }
+
+    if (league === 'ALL') {
+      await sql`
+        DELETE FROM app_props
+        WHERE source = 'odds_api'
+          AND ("gameTime" AT TIME ZONE 'America/New_York')::date = ${date}::date
+      `;
+    } else {
+      await sql`
+        DELETE FROM app_props
+        WHERE source = 'odds_api'
+          AND league = ${league}
+          AND ("gameTime" AT TIME ZONE 'America/New_York')::date = ${date}::date
+      `;
     }
 
     for (const prop of importedProps) {
       await sql`
         INSERT INTO app_props (
           external_id, player, team, league, position, "propType",
-          "sportsbookLine", sportsbook, odds, "gameTime", source
+          "sportsbookLine", sportsbook, odds, "gameTime", source, direction,
+          bookmakers_count, consensus_line, roster_verified, "marketScore"
         )
         VALUES (
           ${prop.externalId}, ${prop.player}, ${prop.team}, ${prop.league},
           ${prop.position}, ${prop.propType}, ${prop.sportsbookLine},
-          ${prop.sportsbook}, ${prop.odds}, ${prop.gameTime}, 'odds_api'
+          ${prop.sportsbook}, ${prop.odds}, ${prop.gameTime}, 'odds_api',
+          ${prop.direction}, ${prop.bookmakerCount}, ${prop.consensusLine},
+          ${prop.rosterVerified}, ${prop.marketScore}
         )
         ON CONFLICT (external_id) DO UPDATE SET
+          team = EXCLUDED.team,
+          position = EXCLUDED.position,
           "sportsbookLine" = EXCLUDED."sportsbookLine",
           sportsbook = EXCLUDED.sportsbook,
           odds = EXCLUDED.odds,
-          "gameTime" = EXCLUDED."gameTime"
+          "gameTime" = EXCLUDED."gameTime",
+          direction = EXCLUDED.direction,
+          bookmakers_count = EXCLUDED.bookmakers_count,
+          consensus_line = EXCLUDED.consensus_line,
+          roster_verified = EXCLUDED.roster_verified,
+          "marketScore" = EXCLUDED."marketScore"
       `;
     }
+
+    await sql`
+      INSERT INTO app_feed_syncs (
+        league, slate_date, props_count, credits_spent, credits_used,
+        credits_remaining, last_request_credits
+      )
+      VALUES (
+        ${league}, ${date}, ${importedProps.length}, ${creditsSpent},
+        ${creditsUsed}, ${creditsRemaining}, ${lastRequestCredits}
+      )
+    `;
 
     return NextResponse.json({
       success: true,
       count: importedProps.length,
       message: `Loaded ${importedProps.length} current player props.`,
+      credits: {
+        credits_spent: creditsSpent,
+        credits_used: creditsUsed,
+        credits_remaining: creditsRemaining,
+        last_request_credits: lastRequestCredits,
+      },
     });
 
   } catch (error) {

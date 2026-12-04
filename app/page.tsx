@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Trophy, Sliders, PlusCircle, BarChart3, CheckCircle2, Calendar, Clock
 } from 'lucide-react';
-import { getTodayDateString, getTimeSlotFromDate, TimeSlot } from '@/lib/slates';
+import { getDateInTimeZone, getTodayDateString, getTimeSlotFromDate, TimeSlot } from '@/lib/slates';
 import {
   NCAA_MODEL_3_2_VERSION,
   NCAA_MODEL_3_2_WEIGHTS,
@@ -22,6 +22,11 @@ interface PropRecord {
   sportsbookLine: number;
   sportsbook: string;
   odds?: string;
+  direction?: 'over' | 'under';
+  source?: string;
+  bookmakers_count?: number;
+  consensus_line?: number;
+  roster_verified?: boolean;
   workloadScore?: number;
   recentProdScore?: number;
   matchupScore?: number;
@@ -31,6 +36,58 @@ interface PropRecord {
   weatherStatus?: string;
   matchupStatus?: string;
   roleStatus?: string;
+}
+
+interface FeedCredits {
+  credits_spent: number;
+  credits_used: number | null;
+  credits_remaining: number | null;
+  last_request_credits: number;
+  refreshed_at?: string;
+}
+
+interface NcaafSyncSummary {
+  props_count: number;
+  stats_count: number;
+  injuries_count: number;
+  credits_spent: number;
+  credits_remaining: number | null;
+  provider_usage: {
+    odds: ProviderUsage;
+    cfbd: ProviderUsage;
+    espn: ProviderUsage;
+  };
+  warnings: string[];
+}
+
+interface ProviderUsage {
+  requests: number;
+  records: number;
+  credits_spent?: number;
+  credits_remaining?: number | null;
+  frozen: boolean;
+}
+
+interface EnrichedNcaafProp {
+  record_id: string;
+  game_id: string;
+  matchup: string;
+  commence_time: string;
+  bookmaker: string;
+  player_name: string;
+  player_key: string;
+  market: string;
+  selection: string;
+  line: number | null;
+  odds: number | null;
+  injury_status: string | null;
+  injury_comment: string | null;
+  season_stats: Array<{
+    category: string;
+    stat_type: string;
+    stat_value: number;
+    season: number;
+  }>;
 }
 
 const getConfidenceTier = (score: number) => {
@@ -57,8 +114,9 @@ const calculatePropEdge = (prop: PropRecord) => {
     injuryStatusVerified: prop.injuryStatus !== undefined,
     weatherVerified: prop.weatherStatus !== undefined,
     matchupVerified: prop.matchupStatus !== undefined,
-    roleVerified: prop.roleStatus !== undefined,
+    roleVerified: prop.roster_verified === true || prop.roleStatus !== undefined,
     sportsbookLine: line,
+    direction: prop.direction,
   });
 };
 
@@ -70,7 +128,7 @@ export default function Home() {
   const [leagueFilter, setLeagueFilter] = useState('NCAA');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
   const [timeSlotFilter, setTimeSlotFilter] = useState<TimeSlot>('ALL');
-  const [topLimit, setTopLimit] = useState<number>(10); // Ranking limit state (default 10)
+  const [topLimit, setTopLimit] = useState<number>(20);
   
   const [searchQuery, setSearchQuery] = useState('');
   const [isSuccessToast, setIsSuccessToast] = useState(false);
@@ -78,6 +136,15 @@ export default function Home() {
   const [importStatus, setImportStatus] = useState('');
   const [slateStatus, setSlateStatus] = useState('');
   const [isLoadingSlate, setIsLoadingSlate] = useState(false);
+  const [feedCredits, setFeedCredits] = useState<FeedCredits | null>(null);
+  const [ncaafTeamFilter, setNcaafTeamFilter] = useState('');
+  const [isSyncingNcaaf, setIsSyncingNcaaf] = useState(false);
+  const [ncaafSummary, setNcaafSummary] = useState<NcaafSyncSummary | null>(null);
+  const [enrichedProps, setEnrichedProps] = useState<EnrichedNcaafProp[]>([]);
+  const [ncaafSearch, setNcaafSearch] = useState('');
+  const [freezeOdds, setFreezeOdds] = useState(false);
+  const [freezeCfbd, setFreezeCfbd] = useState(false);
+  const [freezeEspn, setFreezeEspn] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -177,9 +244,72 @@ export default function Home() {
     }
   };
 
+  const fetchFeedCredits = async () => {
+    try {
+      const response = await fetch('/api/slate/status');
+      if (!response.ok) return;
+      const data = await response.json();
+      setFeedCredits(data);
+    } catch (error) {
+      console.error('Failed to fetch feed credit status:', error);
+    }
+  };
+
+  const fetchEnrichedNcaafProps = async () => {
+    try {
+      const response = await fetch('/api/ncaaf/props');
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data)) setEnrichedProps(data);
+    } catch (error) {
+      console.error('Failed to fetch enriched NCAAF props:', error);
+    }
+  };
+
   useEffect(() => {
     void fetchProps();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void fetchFeedCredits();
+    void fetchEnrichedNcaafProps();
   }, []);
+
+  const syncNcaafData = async () => {
+    setIsSyncingNcaaf(true);
+    try {
+      const response = await fetch('/api/ncaaf/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          teamFilter: ncaafTeamFilter,
+          freezeOdds,
+          freezeCfbd,
+          freezeEspn,
+        }),
+      });
+      const data = await response.json() as NcaafSyncSummary & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error || 'NCAAF data sync failed');
+      }
+      setNcaafSummary(data);
+      await fetchEnrichedNcaafProps();
+    } catch (error) {
+      setNcaafSummary({
+        props_count: 0,
+        stats_count: 0,
+        injuries_count: 0,
+        credits_spent: 0,
+        credits_remaining: feedCredits?.credits_remaining ?? null,
+        provider_usage: {
+          odds: { requests: 0, records: 0, credits_spent: 0, frozen: freezeOdds },
+          cfbd: { requests: 0, records: 0, frozen: freezeCfbd },
+          espn: { requests: 0, records: 0, frozen: freezeEspn },
+        },
+        warnings: [error instanceof Error ? error.message : 'NCAAF data sync failed'],
+      });
+    } finally {
+      setIsSyncingNcaaf(false);
+    }
+  };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -215,18 +345,28 @@ export default function Home() {
   const evaluatedProps = useMemo(() => {
     return propsData.map((prop) => {
       const calc = calculatePropEdge(prop);
-      return { ...prop, ...calc, tierInfo: getConfidenceTier(calc.modelScore) };
+      const isMarketOnly = prop.recentProdScore == null
+        && prop.workloadScore == null
+        && prop.matchupScore == null;
+      return {
+        ...prop,
+        ...calc,
+        direction: prop.direction ?? calc.direction,
+        tierInfo: isMarketOnly
+          ? { label: 'Market only', color: 'bg-sky-500/10 text-sky-300 border-sky-500/30' }
+          : getConfidenceTier(calc.modelScore),
+      };
     });
   }, [propsData]);
 
-  const filteredProps = useMemo(() => {
+  const rankedProps = useMemo(() => {
     return evaluatedProps.filter((p) => {
       // 1. Sport Filter Validation
       if (leagueFilter !== 'ALL' && p.league !== leagueFilter) return false;
 
       // 2. Date Filter Validation
       if (selectedDate && p.gameTime) {
-        const propDate = new Date(p.gameTime).toISOString().split('T')[0];
+        const propDate = getDateInTimeZone(p.gameTime);
         if (propDate !== selectedDate) return false;
       }
 
@@ -242,10 +382,25 @@ export default function Home() {
         return p.player.toLowerCase().includes(q) || p.team.toLowerCase().includes(q);
       }
       return true;
-    })
-    .sort((a, b) => b.modelScore - a.modelScore)
-    .slice(0, topLimit); // Restricts list to the selected Top N ranking limit
-  }, [evaluatedProps, leagueFilter, selectedDate, timeSlotFilter, searchQuery, topLimit]);
+    }).sort((a, b) => b.modelScore - a.modelScore);
+  }, [evaluatedProps, leagueFilter, selectedDate, timeSlotFilter, searchQuery]);
+
+  const filteredProps = useMemo(
+    () => rankedProps.slice(0, topLimit),
+    [rankedProps, topLimit]
+  );
+
+  const filteredEnrichedProps = useMemo(() => {
+    const query = ncaafSearch.trim().toLowerCase();
+    if (!query) return enrichedProps.slice(0, 500);
+    return enrichedProps.filter((prop) =>
+      prop.player_name.toLowerCase().includes(query)
+      || prop.matchup.toLowerCase().includes(query)
+      || prop.market.toLowerCase().includes(query)
+      || prop.bookmaker.toLowerCase().includes(query)
+      || prop.injury_status?.toLowerCase().includes(query)
+    ).slice(0, 500);
+  }, [enrichedProps, ncaafSearch]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased flex flex-col">
@@ -279,6 +434,194 @@ export default function Home() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
+            <section className="bg-slate-900 border border-emerald-500/20 p-5 rounded-xl space-y-4 shadow-lg shadow-emerald-500/5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-white">NCAAF Data Sync</h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Pull live props, CFBD season metrics, and ESPN injuries with one action.
+                    Team filters reduce Odds API credit usage.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={ncaafTeamFilter}
+                    onChange={(event) => setNcaafTeamFilter(event.target.value)}
+                    placeholder="Optional teams: Liberty, Utah"
+                    className="w-64 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                    aria-label="Teams to sync"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSyncingNcaaf}
+                    onClick={syncNcaafData}
+                    className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-slate-950 font-bold px-4 py-2 rounded-lg text-xs"
+                  >
+                    {isSyncingNcaaf ? 'Syncing NCAAF data…' : 'Sync NCAAF Data'}
+                  </button>
+                  <a
+                    href="/api/ncaaf/export"
+                    className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-4 py-2 rounded-lg text-xs border border-slate-700"
+                  >
+                    Download CSV
+                  </a>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">
+                <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-slate-100">Odds API</div>
+                    <div className="text-slate-400 mt-1">
+                      {ncaafSummary?.provider_usage.odds
+                        ? `${ncaafSummary.provider_usage.odds.requests} requests · ${ncaafSummary.provider_usage.odds.records} rows · ${ncaafSummary.provider_usage.odds.credits_spent ?? 0} credits · ${ncaafSummary.provider_usage.odds.credits_remaining ?? '—'} remaining`
+                        : `${feedCredits?.credits_used ?? '—'} used · ${feedCredits?.credits_remaining ?? '—'} remaining`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFreezeOdds((value) => !value)}
+                    className={`px-3 py-1.5 rounded-lg font-bold ${freezeOdds ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                  >
+                    {freezeOdds ? 'Unfreeze' : 'Freeze'}
+                  </button>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-slate-100">College Football Data API</div>
+                    <div className="text-slate-400 mt-1">
+                      {ncaafSummary?.provider_usage.cfbd
+                        ? `${ncaafSummary.provider_usage.cfbd.requests} requests · ${ncaafSummary.provider_usage.cfbd.records} stat rows`
+                        : 'Not pulled this session'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFreezeCfbd((value) => !value)}
+                    className={`px-3 py-1.5 rounded-lg font-bold ${freezeCfbd ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                  >
+                    {freezeCfbd ? 'Unfreeze' : 'Freeze'}
+                  </button>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-slate-100">ESPN Injury API</div>
+                    <div className="text-slate-400 mt-1">
+                      {ncaafSummary?.provider_usage.espn
+                        ? `${ncaafSummary.provider_usage.espn.requests} requests · ${ncaafSummary.provider_usage.espn.records} injury rows`
+                        : 'Not pulled this session'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFreezeEspn((value) => !value)}
+                    className={`px-3 py-1.5 rounded-lg font-bold ${freezeEspn ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                  >
+                    {freezeEspn ? 'Unfreeze' : 'Freeze'}
+                  </button>
+                </div>
+              </div>
+
+              {ncaafSummary && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
+                    <div className="bg-slate-950 rounded-lg p-3">
+                      <div className="text-slate-500">Prop lines</div>
+                      <div className="text-lg font-bold text-white">{ncaafSummary.props_count}</div>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-3">
+                      <div className="text-slate-500">Season stats</div>
+                      <div className="text-lg font-bold text-white">{ncaafSummary.stats_count}</div>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-3">
+                      <div className="text-slate-500">Injuries</div>
+                      <div className="text-lg font-bold text-white">{ncaafSummary.injuries_count}</div>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-3">
+                      <div className="text-slate-500">Credits this request</div>
+                      <div className="text-lg font-bold text-amber-300">{ncaafSummary.credits_spent}</div>
+                    </div>
+                    <div className="bg-slate-950 rounded-lg p-3">
+                      <div className="text-slate-500">Credits remaining</div>
+                      <div className="text-lg font-bold text-emerald-300">
+                        {ncaafSummary.credits_remaining ?? '—'}
+                      </div>
+                    </div>
+                  </div>
+                  {ncaafSummary.warnings.map((warning) => (
+                    <p key={warning} className="text-xs text-amber-300" role="status">{warning}</p>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3">
+                <input
+                  value={ncaafSearch}
+                  onChange={(event) => setNcaafSearch(event.target.value)}
+                  placeholder="Search synced player, matchup, market, book, or injury status…"
+                  className="w-full max-w-xl bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                />
+                <span className="text-xs text-slate-500 whitespace-nowrap">
+                  {filteredEnrichedProps.length} of {enrichedProps.length} rows
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-800 max-h-[420px]">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-950 text-slate-400 uppercase text-[10px]">
+                    <tr>
+                      <th className="px-3 py-2">Player</th>
+                      <th className="px-3 py-2">Matchup</th>
+                      <th className="px-3 py-2">Market</th>
+                      <th className="px-3 py-2">Selection / Line</th>
+                      <th className="px-3 py-2">Odds / Book</th>
+                      <th className="px-3 py-2">Injury</th>
+                      <th className="px-3 py-2">Season stats</th>
+                      <th className="px-3 py-2">Data source</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {filteredEnrichedProps.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="px-3 py-8 text-center text-slate-500">
+                          No enriched props synced yet. Optionally enter teams, then click Sync NCAAF Data.
+                        </td>
+                      </tr>
+                    ) : filteredEnrichedProps.map((prop) => (
+                      <tr key={prop.record_id} className="hover:bg-slate-800/40">
+                        <td className="px-3 py-3 font-bold text-slate-100">{prop.player_name}</td>
+                        <td className="px-3 py-3 text-slate-300">{prop.matchup}</td>
+                        <td className="px-3 py-3 text-slate-300">{prop.market}</td>
+                        <td className="px-3 py-3 text-slate-200">
+                          {prop.selection}{prop.line == null ? '' : ` ${prop.line}`}
+                        </td>
+                        <td className="px-3 py-3 text-slate-300">
+                          {prop.odds ?? '—'} / {prop.bookmaker}
+                        </td>
+                        <td className="px-3 py-3 text-slate-300">
+                          <span className={prop.injury_status ? 'text-amber-300' : 'text-emerald-300'}>
+                            {prop.injury_status || 'No report'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-slate-400 max-w-xs">
+                          {prop.season_stats?.length
+                            ? prop.season_stats.slice(0, 5).map((stat) =>
+                              `${stat.category}/${stat.stat_type}: ${stat.stat_value}`
+                            ).join(' • ')
+                            : 'No season metrics'}
+                        </td>
+                        <td className="px-3 py-3 text-slate-400">
+                          The Odds API
+                          {prop.season_stats?.length ? ' + CFBD' : ''}
+                          {prop.injury_status ? ' + ESPN' : ''}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
             {/* Slate Controls Bar */}
             <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-4 rounded-xl">
               <div className="flex flex-wrap items-center gap-3">
@@ -327,22 +670,29 @@ export default function Home() {
                 {/* Top Ranking Limit Selector */}
                 <div className="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 text-xs">
                   <span className="text-slate-400 font-semibold">Rank Top:</span>
-                  <select
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    step={1}
                     value={topLimit}
-                    onChange={(e) => setTopLimit(Number(e.target.value))}
-                    className="bg-slate-900 text-emerald-400 font-bold focus:outline-none cursor-pointer rounded px-1 py-0.5"
-                  >
-                    <option value={5}>Top 5</option>
-                    <option value={10}>Top 10</option>
-                    <option value={15}>Top 15</option>
-                    <option value={20}>Top 20</option>
-                  </select>
+                    onChange={(e) => {
+                      const value = Number(e.target.value);
+                      setTopLimit(Number.isFinite(value) ? Math.min(999, Math.max(1, value)) : 1);
+                    }}
+                    className="w-16 bg-slate-900 text-emerald-400 font-bold focus:outline-none rounded px-2 py-1 text-center"
+                    aria-label="Number of ranked props to show"
+                  />
                 </div>
 
                 {/* Auto-Load Slate Button */}
                 <button
                   disabled={isLoadingSlate}
                   onClick={async () => {
+                    if (freezeOdds) {
+                      setSlateStatus('Odds API pull is frozen. Unfreeze it in the NCAAF Data Sync panel to refresh.');
+                      return;
+                    }
                     setIsLoadingSlate(true);
                     setSlateStatus('');
                     try {
@@ -350,6 +700,7 @@ export default function Home() {
                       const data = await res.json();
                       if (res.ok && data.success) {
                         await fetchProps();
+                        if (data.credits) setFeedCredits(data.credits);
                         setSlateStatus(data.message || `Loaded ${data.count || 0} current props.`);
                       } else {
                         setSlateStatus(data.message || data.error || 'Unable to load the current slate.');
@@ -367,6 +718,17 @@ export default function Home() {
                 </button>
                 {slateStatus && (
                   <span className="text-xs text-slate-300" role="status">{slateStatus}</span>
+                )}
+                {feedCredits && (
+                  <div className="text-[11px] text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                    Odds credits: <span className="text-slate-200">{feedCredits.credits_used ?? '—'} used</span>
+                    {' · '}
+                    <span className="text-emerald-300">{feedCredits.credits_remaining ?? '—'} remaining</span>
+                    {' · '}
+                    last refresh: <span className="text-slate-200">{feedCredits.credits_spent} credits</span>
+                    {' · '}
+                    last API call: <span className="text-slate-200">{feedCredits.last_request_credits}</span>
+                  </div>
                 )}
               </div>
 
@@ -392,36 +754,65 @@ export default function Home() {
                       <th className="py-3.5 px-4">Direction</th>
                       <th className="py-3.5 px-4">Model 3.2</th>
                       <th className="py-3.5 px-4">Evidence</th>
-                      <th className="py-3.5 px-4">Source</th>
+                      <th className="py-3.5 px-4">Sportsbook</th>
+                      <th className="py-3.5 px-4">Data source</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-xs">
                   {filteredProps.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="text-center py-8 text-slate-500">
+                      <td colSpan={9} className="text-center py-8 text-slate-500">
                         No player props match the selected slate date, sport, or time slot. Click &quot;Auto-Load Slate Games&quot; to populate.
                       </td>
                     </tr>
                   ) : (
                       filteredProps.map((prop, index: number) => (
                       <tr key={prop.id} className="hover:bg-slate-800/40">
-                          <td className="py-3.5 px-4 font-bold text-slate-400">{index + 1}</td>
+                          <td
+                            className="py-3.5 px-4 font-bold text-slate-400 group relative"
+                            title={`Rank ${index + 1} of ${rankedProps.length}; sorted by Model 3.2 score descending. Score: ${prop.modelScore}/100. Ties retain source order.`}
+                          >
+                            <span className="cursor-help border-b border-dotted border-slate-600">
+                              {index + 1}
+                            </span>
+                            <span className="pointer-events-none absolute left-2 top-8 z-50 hidden group-hover:block w-72 rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl">
+                              Rank {index + 1} of {rankedProps.length} after current sport, date, time-slot, and search filters.
+                              {' '}Rows are sorted by Model 3.2 readiness/model score descending. This row scored {prop.modelScore}/100;
+                              ties retain their fetched order from the data source.
+                            </span>
+                          </td>
                         <td className="py-3.5 px-4 font-bold text-slate-100">{prop.player} ({prop.team})</td>
                         <td className="py-3.5 px-4 text-slate-300">{prop.propType}</td>
                         <td className="py-3.5 px-4 text-slate-200">{prop.sportsbookLine} ({prop.sportsbook})</td>
-                          <td className="py-3.5 px-4 font-bold text-slate-200">{prop.direction ? prop.direction.toUpperCase() : 'UNVERIFIED'}</td>
+                          <td className="py-3.5 px-4 font-bold text-slate-200">
+                            {prop.direction
+                              ? `${prop.direction === 'over' ? 'O' : 'U'} ${prop.odds ?? ''}`.trim()
+                              : 'NOT SET'}
+                          </td>
                         <td className="py-3.5 px-4">
                           <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
-                              {prop.modelScore} • {prop.tierInfo.label}
+                              {prop.modelScore}/100 • {prop.tierInfo.label}
                           </span>
                         </td>
                           <td className="py-3.5 px-4">
                             <span className="text-slate-300">
-                              {prop.evidenceStatus.toUpperCase()}
-                              {prop.missingGates?.length ? ` — missing: ${prop.missingGates.join(', ')}` : ''}
+                              {prop.bookmakers_count
+                                ? `${prop.bookmakers_count}-book line${prop.consensus_line != null ? `; consensus ${prop.consensus_line}` : ''}; `
+                                : `${prop.sportsbook} line; `}
+                              {prop.roster_verified ? 'roster verified; ' : 'roster unverified; '}
+                              {prop.missingGates?.length
+                                ? `needs ${prop.missingGates.join(', ')}`
+                                : 'all required inputs verified'}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 text-slate-300">{prop.sportsbook || 'Not verified'}</td>
+                          <td className="py-3.5 px-4 text-slate-300">
+                            {prop.sportsbook || 'Not verified'}
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-300">
+                            {prop.source === 'odds_api'
+                              ? `The Odds API${prop.roster_verified ? ' + ESPN roster' : ''}`
+                              : 'Manual / clipboard'}
+                          </td>
                       </tr>
                     ))
                   )}

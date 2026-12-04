@@ -20,3 +20,15 @@ export function getTodayDateString(): string {
   const day = String(today.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+export function getDateInTimeZone(
+  date: Date | string,
+  timeZone = 'America/New_York'
+): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(date));
+}

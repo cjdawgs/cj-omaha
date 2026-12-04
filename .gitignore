@@ -50,3 +50,4 @@ database/API Keys.txt
 .env
 .vercel
 .env*
+!.env.example

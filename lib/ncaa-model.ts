@@ -73,17 +73,25 @@ export function calculateNcaaModel3_2(input: NcaaModelInput): NcaaModelResult {
   ] as const;
 
   let weightedScore = 0;
-  let availableWeight = 0;
   for (const [, value, weight] of components) {
     if (typeof value === 'number') {
       weightedScore += value * weight;
-      availableWeight += weight;
     }
   }
 
-  const modelScore = availableWeight > 0
-    ? clampScore(weightedScore / availableWeight)
-    : 0;
+  const maximumWeight = NCAA_MODEL_3_2_WEIGHTS.recent3
+    + NCAA_MODEL_3_2_WEIGHTS.recent5
+    + NCAA_MODEL_3_2_WEIGHTS.recent10
+    + NCAA_MODEL_3_2_WEIGHTS.season
+    + NCAA_MODEL_3_2_WEIGHTS.positionMarketHistory
+    + NCAA_MODEL_3_2_WEIGHTS.weatherVenue
+    + NCAA_MODEL_3_2_WEIGHTS.opponentDefense
+    + NCAA_MODEL_3_2_WEIGHTS.roleHealthWorkload
+    + NCAA_MODEL_3_2_WEIGHTS.opportunityEfficiency
+    + NCAA_MODEL_3_2_WEIGHTS.gameScriptPace
+    + NCAA_MODEL_3_2_WEIGHTS.marketLineValue
+    + NCAA_MODEL_3_2_WEIGHTS.restTravelSituational;
+  const modelScore = clampScore(weightedScore / maximumWeight);
 
   const missingGates: string[] = [];
   if (!input.exactLineVerified) missingGates.push('exact line');
