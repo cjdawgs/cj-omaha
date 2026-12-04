@@ -731,7 +731,6 @@ async function persistNcaafDatasets(
     if (playerKeys.length > 0) {
       await sql`
         DELETE FROM ncaaf_player_game_stats
-        WHERE NOT (player_key = ANY(${playerKeys}))
       `;
       await sql`
         DELETE FROM ncaaf_player_stats
@@ -741,11 +740,9 @@ async function persistNcaafDatasets(
     if (teams.length > 0) {
       await sql`
         DELETE FROM ncaaf_team_analytics
-        WHERE NOT (team = ANY(${teams}))
       `;
       await sql`
         DELETE FROM ncaaf_games
-        WHERE NOT (home_team = ANY(${teams}) OR away_team = ANY(${teams}))
       `;
     }
   }
