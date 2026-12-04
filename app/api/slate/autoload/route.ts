@@ -3,6 +3,13 @@ import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 
 export async function GET(request: Request) {
+  if (!sql) {
+    return NextResponse.json(
+      { success: false, error: 'DATABASE_URL is not configured', code: 'DATABASE_NOT_CONFIGURED' },
+      { status: 503 }
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const league = searchParams.get('league') || 'NCAA';
   const date = searchParams.get('date') || new Date().toISOString().split('T')[0];

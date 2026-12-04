@@ -5,8 +5,32 @@ import {
   Trophy, Sliders, PlusCircle, BarChart3, CheckCircle2, Calendar, Clock
 } from 'lucide-react';
 import { getTodayDateString, getTimeSlotFromDate, TimeSlot } from '@/lib/slates';
+import {
+  NCAA_MODEL_3_2_VERSION,
+  NCAA_MODEL_3_2_WEIGHTS,
+  calculateNcaaModel3_2,
+} from '@/lib/ncaa-model';
 
-const DEFAULT_WEIGHTS = { workload: 40, recent: 30, matchup: 20, market: 10 };
+interface PropRecord {
+  id: number;
+  player: string;
+  team: string;
+  league: string;
+  position?: string;
+  propType: string;
+  sportsbookLine: number;
+  sportsbook: string;
+  odds?: string;
+  workloadScore?: number;
+  recentProdScore?: number;
+  matchupScore?: number;
+  marketScore?: number;
+  gameTime?: string;
+  injuryStatus?: string;
+  weatherStatus?: string;
+  matchupStatus?: string;
+  roleStatus?: string;
+}
 
 const getConfidenceTier = (score: number) => {
   if (score >= 70) return { label: 'Elite', color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 shadow-emerald-500/10' };
@@ -16,46 +40,29 @@ const getConfidenceTier = (score: number) => {
   return { label: 'Pass', color: 'bg-slate-700/40 text-slate-400 border-slate-600/40' };
 };
 
-const calculatePropEdge = (prop: any, weights: typeof DEFAULT_WEIGHTS) => {
-  const totalWeight = weights.workload + weights.recent + weights.matchup + weights.market;
-  if (totalWeight === 0) return { projection: prop.sportsbookLine, edgePct: 0, confidenceScore: 50 };
+const calculatePropEdge = (prop: PropRecord) => {
+  const recentProd = prop.recentProdScore == null ? undefined : Number(prop.recentProdScore);
+  const workload = prop.workloadScore == null ? undefined : Number(prop.workloadScore);
+  const matchup = prop.matchupScore == null ? undefined : Number(prop.matchupScore);
+  const market = prop.marketScore == null ? undefined : Number(prop.marketScore);
+  const line = Number(prop.sportsbookLine);
 
-  const normW = {
-    workload: weights.workload / totalWeight,
-    recent: weights.recent / totalWeight,
-    matchup: weights.matchup / totalWeight,
-    market: weights.market / totalWeight
-  };
-
-  const workload = prop.workloadScore ?? 85;
-  const recentProd = prop.recentProdScore ?? 85;
-  const matchup = prop.matchupScore ?? 80;
-  const market = prop.marketScore ?? 80;
-
-  const confidenceScore = Math.round(
-    (workload * normW.workload) +
-    (recentProd * normW.recent) +
-    (matchup * normW.matchup) +
-    (market * normW.market)
-  );
-
-  const multiplier = 1 + ((confidenceScore - 60) * 0.0035);
-  let projection = Number(prop.sportsbookLine) * multiplier;
-
-  if (prop.propType === "Anytime TD") {
-    projection = Math.min(Math.max(projection, 0.1), 0.99);
-  } else {
-    projection = Math.round(projection * 10) / 10;
-  }
-
-  const diff = projection - Number(prop.sportsbookLine);
-  const edgePct = Math.round((diff / Number(prop.sportsbookLine)) * 1000) / 10;
-
-  return { projection, edgePct, confidenceScore };
+  return calculateNcaaModel3_2({
+    recent3: recentProd,
+    roleHealthWorkload: workload,
+    opponentDefense: matchup,
+    marketLineValue: market,
+    exactLineVerified: Boolean(prop.sportsbook && Number.isFinite(line)),
+    injuryStatusVerified: prop.injuryStatus !== undefined,
+    weatherVerified: prop.weatherStatus !== undefined,
+    matchupVerified: prop.matchupStatus !== undefined,
+    roleVerified: prop.roleStatus !== undefined,
+    sportsbookLine: line,
+  });
 };
 
 export default function Home() {
-  const [propsData, setPropsData] = useState<any[]>([]);
+  const [propsData, setPropsData] = useState<PropRecord[]>([]);
   const [activeTab, setActiveTab] = useState('dashboard');
   
   // Slate Control States
@@ -65,7 +72,6 @@ export default function Home() {
   const [topLimit, setTopLimit] = useState<number>(10); // Ranking limit state (default 10)
   
   const [searchQuery, setSearchQuery] = useState('');
-  const [weights, setWeights] = useState(DEFAULT_WEIGHTS);
   const [isSuccessToast, setIsSuccessToast] = useState(false);
 
   // Form State
@@ -98,7 +104,8 @@ export default function Home() {
   };
 
   useEffect(() => {
-    fetchProps();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void fetchProps();
   }, []);
 
   const handleFormSubmit = async (e: React.FormEvent) => {
@@ -133,14 +140,14 @@ export default function Home() {
   };
 
   const evaluatedProps = useMemo(() => {
-    return propsData.map((prop: any) => {
-      const calc = calculatePropEdge(prop, weights);
-      return { ...prop, ...calc, tierInfo: getConfidenceTier(calc.confidenceScore) };
+    return propsData.map((prop) => {
+      const calc = calculatePropEdge(prop);
+      return { ...prop, ...calc, tierInfo: getConfidenceTier(calc.modelScore) };
     });
-  }, [propsData, weights]);
+  }, [propsData]);
 
   const filteredProps = useMemo(() => {
-    return evaluatedProps.filter((p: any) => {
+    return evaluatedProps.filter((p) => {
       // 1. Sport Filter Validation
       if (leagueFilter !== 'ALL' && p.league !== leagueFilter) return false;
 
@@ -152,7 +159,7 @@ export default function Home() {
 
       // 3. Time Slot Filter Validation (Early, Afternoon, Late)
       if (timeSlotFilter !== 'ALL' && p.gameTime) {
-        const slot = getTimeSlotFromDate(p.gameTime);
+        const slot = getTimeSlotFromDate(new Date(p.gameTime));
         if (slot !== timeSlotFilter) return false;
       }
 
@@ -163,7 +170,7 @@ export default function Home() {
       }
       return true;
     })
-    .sort((a: any, b: any) => b.edgePct - a.edgePct)
+    .sort((a, b) => b.modelScore - a.modelScore)
     .slice(0, topLimit); // Restricts list to the selected Top N ranking limit
   }, [evaluatedProps, leagueFilter, selectedDate, timeSlotFilter, searchQuery, topLimit]);
 
@@ -180,7 +187,7 @@ export default function Home() {
             <div>
               <div className="flex items-center space-x-2">
                 <span className="font-bold text-xl tracking-tight text-white">CJ OMAHA</span>
-                <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">SLATE ENGINE</span>
+                <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">NCAA MODEL 3.2</span>
               </div>
             </div>
           </div>
@@ -293,39 +300,58 @@ export default function Home() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] font-bold text-slate-400 uppercase">
+                      <th className="py-3.5 px-4">Rank</th>
                     <th className="py-3.5 px-4">Player</th>
                     <th className="py-3.5 px-4">Prop</th>
-                    <th className="py-3.5 px-4">Sportsbook Line</th>
-                    <th className="py-3.5 px-4">Projection</th>
-                    <th className="py-3.5 px-4">Edge (%)</th>
-                    <th className="py-3.5 px-4">Confidence</th>
+                      <th className="py-3.5 px-4">Exact Line</th>
+                      <th className="py-3.5 px-4">Direction</th>
+                      <th className="py-3.5 px-4">Model 3.2</th>
+                      <th className="py-3.5 px-4">Evidence</th>
+                      <th className="py-3.5 px-4">Source</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-xs">
                   {filteredProps.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="text-center py-8 text-slate-500">
-                        No player props match the selected slate date, sport, or time slot. Click "Auto-Load Slate Games" to populate.
+                      <td colSpan={8} className="text-center py-8 text-slate-500">
+                        No player props match the selected slate date, sport, or time slot. Click &quot;Auto-Load Slate Games&quot; to populate.
                       </td>
                     </tr>
                   ) : (
-                    filteredProps.map((prop: any) => (
+                      filteredProps.map((prop, index: number) => (
                       <tr key={prop.id} className="hover:bg-slate-800/40">
+                          <td className="py-3.5 px-4 font-bold text-slate-400">{index + 1}</td>
                         <td className="py-3.5 px-4 font-bold text-slate-100">{prop.player} ({prop.team})</td>
                         <td className="py-3.5 px-4 text-slate-300">{prop.propType}</td>
                         <td className="py-3.5 px-4 text-slate-200">{prop.sportsbookLine} ({prop.sportsbook})</td>
-                        <td className="py-3.5 px-4 font-bold text-emerald-400">{prop.projection}</td>
-                        <td className="py-3.5 px-4 font-bold text-emerald-400">+{prop.edgePct}%</td>
+                          <td className="py-3.5 px-4 font-bold text-slate-200">{prop.direction ? prop.direction.toUpperCase() : 'UNVERIFIED'}</td>
                         <td className="py-3.5 px-4">
                           <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
-                            {prop.confidenceScore} • {prop.tierInfo.label}
+                              {prop.modelScore} • {prop.tierInfo.label}
                           </span>
                         </td>
+                          <td className="py-3.5 px-4">
+                            <span className="text-slate-300">
+                              {prop.evidenceStatus.toUpperCase()}
+                              {prop.missingGates?.length ? ` — missing: ${prop.missingGates.join(', ')}` : ''}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-300">{prop.sportsbook || 'Not verified'}</td>
                       </tr>
                     ))
                   )}
                 </tbody>
               </table>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-200">
+                Ranked Team / Game Markets
+              </h2>
+              <p className="mt-2 text-xs text-slate-500">
+                No verified team spread, moneyline, total, team-total or alternate-market data is currently loaded.
+                Team/game markets require exact lines, implied points, pace, injuries and line movement before publication.
+              </p>
             </div>
           </div>
         )}
@@ -336,22 +362,14 @@ export default function Home() {
             <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl space-y-6">
               <h2 className="text-xl font-bold text-white flex items-center space-x-2">
                 <Sliders className="w-5 h-5 text-emerald-400" />
-                <span>Model Weight Settings</span>
+                <span>{NCAA_MODEL_3_2_VERSION} Fixed Weights</span>
               </h2>
-              {Object.keys(weights).map((key) => (
-                <div key={key} className="space-y-2">
-                  <div className="flex justify-between text-sm font-semibold capitalize">
-                    <span>{key} Weight</span>
-                    <span className="text-emerald-400">{weights[key as keyof typeof weights]}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={weights[key as keyof typeof weights]}
-                    onChange={(e) => setWeights({ ...weights, [key]: Number(e.target.value) })}
-                    className="w-full accent-emerald-500 cursor-pointer bg-slate-800 h-2 rounded-lg"
-                  />
+              {Object.entries(NCAA_MODEL_3_2_WEIGHTS).map(([key, weight]) => (
+                <div key={key} className="flex justify-between text-sm font-semibold">
+                  <span className="text-slate-300">
+                    {key.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())}
+                  </span>
+                  <span className="text-emerald-400">{weight}%</span>
                 </div>
               ))}
             </div>

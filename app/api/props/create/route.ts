@@ -2,36 +2,52 @@ import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 
 export async function POST(request: Request) {
+  if (!sql) {
+    return NextResponse.json(
+      { error: 'DATABASE_URL is not configured', code: 'DATABASE_NOT_CONFIGURED' },
+      { status: 503 }
+    );
+  }
+
   try {
     const body = await request.json();
     const { 
-      player, team, league, position, propType, 
+      player, team, league, position, propType, gameTime,
       sportsbookLine, sportsbook, odds, 
       workloadScore, recentProdScore, matchupScore, marketScore 
     } = body;
 
-    // 1. Check if player exists, or create a new player record
-    let existingPlayer = await sql`SELECT id FROM players WHERE name = ${player} LIMIT 1`;
-    let playerId = existingPlayer[0]?.id;
+    await sql`
+      CREATE TABLE IF NOT EXISTS props (
+        id SERIAL PRIMARY KEY,
+        player VARCHAR(100) NOT NULL,
+        team VARCHAR(20) NOT NULL,
+        league VARCHAR(20) NOT NULL,
+        position VARCHAR(20) DEFAULT 'ATH',
+        "propType" VARCHAR(50) NOT NULL,
+        "sportsbookLine" NUMERIC NOT NULL,
+        sportsbook VARCHAR(50) DEFAULT 'FanDuel',
+        odds VARCHAR(20) DEFAULT '-110',
+        "workloadScore" NUMERIC,
+        "recentProdScore" NUMERIC,
+        "matchupScore" NUMERIC,
+        "marketScore" NUMERIC,
+        "gameTime" TIMESTAMP WITH TIME ZONE,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `;
 
-    if (!playerId) {
-      const newPlayer = await sql`
-        INSERT INTO players (name, league, team, position, avatar_url)
-        VALUES (${player}, ${league}, ${team}, ${position || 'ATH'}, 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150')
-        RETURNING id
-      `;
-      playerId = newPlayer[0].id;
-    }
-
-    // 2. Insert the new prop into the player_props table
     const newProp = await sql`
-      INSERT INTO player_props (
-        player_id, prop_type, sportsbook_line, sportsbook, odds, 
-        workload_score, recent_prod_score, matchup_score, market_score
+      INSERT INTO props (
+        player, team, league, position, "propType", "sportsbookLine",
+        sportsbook, odds, "workloadScore", "recentProdScore", "matchupScore",
+        "marketScore", "gameTime"
       )
       VALUES (
-        ${playerId}, ${propType}, ${sportsbookLine}, ${sportsbook || 'FanDuel'}, ${odds || '-110'},
-        ${workloadScore}, ${recentProdScore}, ${matchupScore}, ${marketScore}
+        ${player}, ${team}, ${league}, ${position || 'ATH'}, ${propType},
+        ${sportsbookLine}, ${sportsbook || 'FanDuel'}, ${odds || '-110'},
+        ${workloadScore}, ${recentProdScore}, ${matchupScore}, ${marketScore},
+        ${gameTime || null}
       )
       RETURNING id
     `;

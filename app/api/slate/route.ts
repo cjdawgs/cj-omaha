@@ -25,7 +25,7 @@ export async function GET(request: Request) {
     });
 
     return NextResponse.json(filtered);
-  } catch (error) {
+  } catch {
     return NextResponse.json({ error: 'Failed to fetch slate props' }, { status: 500 });
   }
 }

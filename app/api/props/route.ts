@@ -2,6 +2,13 @@ import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 
 export async function GET() {
+  if (!sql) {
+    return NextResponse.json(
+      { error: 'DATABASE_URL is not configured', code: 'DATABASE_NOT_CONFIGURED' },
+      { status: 503 }
+    );
+  }
+
   try {
     // Automatically ensure the table exists so it never throws a 500 error
     await sql`
