@@ -29,7 +29,7 @@ export async function GET() {
           game_stat.season,
           game_stat.category,
           game_stat.stat_type,
-          game_stat.game_id,
+          MAX(game_stat.game_id) AS game_id,
           MAX(game_stat.stat_value) AS stat_value,
           MAX(game_stat.week) AS week,
           MAX(COALESCE(game_stat.game_date, game.start_date::date)) AS game_date
@@ -41,7 +41,7 @@ export async function GET() {
           game_stat.season,
           game_stat.category,
           game_stat.stat_type,
-          game_stat.game_id
+          game_stat.week
       ),
       ranked_game_stats AS MATERIALIZED (
         SELECT
