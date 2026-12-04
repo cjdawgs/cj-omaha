@@ -23,6 +23,26 @@ export async function GET() {
           stat_value
         FROM ncaaf_player_stats
       ),
+      base_game_stats AS MATERIALIZED (
+        SELECT
+          game_stat.player_key,
+          game_stat.season,
+          game_stat.category,
+          game_stat.stat_type,
+          game_stat.game_id,
+          MAX(game_stat.stat_value) AS stat_value,
+          MAX(game_stat.week) AS week,
+          MAX(COALESCE(game_stat.game_date, game.start_date::date)) AS game_date
+        FROM ncaaf_player_game_stats game_stat
+        LEFT JOIN ncaaf_games game ON game.game_id = game_stat.game_id
+        WHERE game_stat.category IN ('passing', 'rushing', 'receiving')
+        GROUP BY
+          game_stat.player_key,
+          game_stat.season,
+          game_stat.category,
+          game_stat.stat_type,
+          game_stat.game_id
+      ),
       ranked_game_stats AS MATERIALIZED (
         SELECT
           game_stat.player_key,
@@ -32,11 +52,9 @@ export async function GET() {
           game_stat.stat_value,
           ROW_NUMBER() OVER (
             PARTITION BY game_stat.player_key, game_stat.category, game_stat.stat_type
-            ORDER BY COALESCE(game_stat.game_date, game.start_date::date) DESC, game_stat.week DESC
+            ORDER BY game_stat.game_date DESC, game_stat.week DESC, game_stat.game_id DESC
           ) AS game_rank
-        FROM ncaaf_player_game_stats game_stat
-        LEFT JOIN ncaaf_games game ON game.game_id = game_stat.game_id
-        WHERE game_stat.category IN ('passing', 'rushing', 'receiving')
+        FROM base_game_stats game_stat
       ),
       recent_stat_inputs AS MATERIALIZED (
         SELECT player_key, season, 'recent3'::text AS category,
