@@ -309,7 +309,8 @@ async function collectCfbdStats(
   fetchImpl: typeof fetch,
   apiKey: string | undefined,
   season: number,
-  warnings: string[]
+  warnings: string[],
+  teams?: string[]
 ): Promise<NcaafPlayerStat[]> {
   if (!apiKey) {
     warnings.push('CFBD_API_KEY is not configured; season stats were not refreshed.');
@@ -317,25 +318,32 @@ async function collectCfbdStats(
   }
 
   try {
-    const [seasonResult, usageResult] = await Promise.all([
-      fetchJson(
+    const teamNames = teams?.length ? teams : [null];
+    const results = [];
+    for (const teamName of teamNames) {
+      const teamQuery = teamName ? `&team=${encodeURIComponent(teamName)}` : '';
+      const [seasonResult, usageResult] = await Promise.all([
+        fetchJson(
         fetchImpl,
-        `${CFBD_BASE_URL}/stats/player/season?year=${season}&seasonType=regular`,
+        `${CFBD_BASE_URL}/stats/player/season?year=${season}&seasonType=regular${teamQuery}`,
         { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } },
         60_000
       ),
       fetchJson(
         fetchImpl,
-        `${CFBD_BASE_URL}/player/usage?year=${season}&excludeGarbageTime=false`,
+        `${CFBD_BASE_URL}/player/usage?year=${season}&excludeGarbageTime=false${teamQuery}`,
         { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } },
         60_000
       ).catch((error) => {
         warnings.push(`CFBD usage metrics unavailable: ${error instanceof Error ? error.message : String(error)}`);
         return null;
       }),
-    ]);
+      ]);
+      results.push({ seasonResult, usageResult });
+    }
     const rows: NcaafPlayerStat[] = [];
-    for (const item of seasonResult.data as Array<Record<string, unknown>>) {
+    for (const { seasonResult } of results) {
+      for (const item of seasonResult.data as Array<Record<string, unknown>>) {
       const playerName = String(item.player ?? item.playerName ?? item.athlete ?? '').trim();
       const statValue = asNumber(item.stat ?? item.statValue ?? item.value);
       if (!playerName || statValue === null) continue;
@@ -350,8 +358,10 @@ async function collectCfbdStats(
         stat_value: statValue,
         season,
       });
+      }
     }
-    if (usageResult) {
+    for (const { usageResult } of results) {
+      if (!usageResult) continue;
       for (const item of usageResult.data as Array<Record<string, unknown>>) {
         const playerName = String(item.player ?? item.playerName ?? item.athlete ?? '').trim();
         if (!playerName) continue;
@@ -426,7 +436,8 @@ async function collectCfbdModelData(
     return { games: [], teamAnalytics: [], gameStats: [], requests: 0 };
   }
   const targetPlayers = new Set(scope.playerKeys);
-  const baseRequests = await Promise.all(scope.teams.map(async (team) => {
+  const baseRequests = [];
+  for (const team of scope.teams) {
     const encodedTeam = encodeURIComponent(team);
     const [schedule, analytics, playerGames] = await Promise.all([
       fetchJson(fetchImpl, `${CFBD_BASE_URL}/games?year=${season}&team=${encodedTeam}&seasonType=regular`, { headers }, 60_000)
@@ -445,8 +456,8 @@ async function collectCfbdModelData(
           return null;
         }),
     ]);
-    return { schedule, analytics, playerGames };
-  }));
+    baseRequests.push({ schedule, analytics, playerGames });
+  }
   const games: NcaafGame[] = [];
   for (const item of baseRequests.flatMap((request) =>
     (request.schedule?.data as Array<Record<string, unknown>> | undefined) ?? []
@@ -621,8 +632,8 @@ export async function collectNcaafDatasets(
   if (input.freezeCfbd) {
     warnings.push('CFBD pull is frozen; existing season stats were retained.');
   } else if (cfbdKey) {
-    cfbdRequests = 2;
-    stats = await collectCfbdStats(fetchImpl, cfbdKey, season, warnings);
+    cfbdRequests = 2 * (input.modelScope?.teams.length || 1);
+    stats = await collectCfbdStats(fetchImpl, cfbdKey, season, warnings, input.modelScope?.teams);
     const modelData = await collectCfbdModelData(fetchImpl, cfbdKey, season, warnings, input.modelScope);
     cfbdRequests += modelData.requests;
     gameStats = modelData.gameStats;
@@ -720,6 +731,10 @@ async function persistNcaafDatasets(
     if (playerKeys.length > 0) {
       await sql`
         DELETE FROM ncaaf_player_game_stats
+        WHERE NOT (player_key = ANY(${playerKeys}))
+      `;
+      await sql`
+        DELETE FROM ncaaf_player_stats
         WHERE NOT (player_key = ANY(${playerKeys}))
       `;
     }
