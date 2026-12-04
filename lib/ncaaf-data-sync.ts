@@ -459,8 +459,23 @@ async function persistNcaafDatasets(
 ) {
   if (!sql) throw new Error('DATABASE_URL is not configured');
   await ensureAppPropsTable();
+  const props = [...new Map(
+    data.props.map((prop) => [prop.record_id, prop])
+  ).values()];
+  const stats = [...new Map(
+    data.stats.map((stat) => [
+      `${stat.player_key}:${stat.season}:${stat.category}:${stat.stat_type}`,
+      stat,
+    ])
+  ).values()];
+  const injuries = [...new Map(
+    data.injuries.map((injury) => [
+      `${injury.team}:${injury.player_key}`,
+      injury,
+    ])
+  ).values()];
 
-  if (data.props.length > 0) {
+  if (props.length > 0) {
     await sql`
       INSERT INTO ncaaf_player_props (
         record_id, game_id, matchup, commence_time, bookmaker,
@@ -470,7 +485,7 @@ async function persistNcaafDatasets(
         item.record_id, item.game_id, item.matchup, item.commence_time::timestamptz,
         item.bookmaker, item.player_name, item.player_key, item.market,
         item.selection, item.line::numeric, item.odds::integer
-      FROM jsonb_to_recordset(${JSON.stringify(data.props)}::jsonb) AS item(
+      FROM jsonb_to_recordset(${JSON.stringify(props)}::jsonb) AS item(
         record_id text, game_id text, matchup text, commence_time text,
         bookmaker text, player_name text, player_key text, market text,
         selection text, line numeric, odds integer
@@ -489,7 +504,7 @@ async function persistNcaafDatasets(
     `;
   }
 
-  if (data.stats.length > 0) {
+  if (stats.length > 0) {
     await sql`
       INSERT INTO ncaaf_player_stats (
         player_id, player_name, player_key, team, conference,
@@ -499,7 +514,7 @@ async function persistNcaafDatasets(
         item.player_id, item.player_name, item.player_key, item.team,
         item.conference, item.category, item.stat_type,
         item.stat_value::numeric, item.season::integer
-      FROM jsonb_to_recordset(${JSON.stringify(data.stats)}::jsonb) AS item(
+      FROM jsonb_to_recordset(${JSON.stringify(stats)}::jsonb) AS item(
         player_id text, player_name text, player_key text, team text,
         conference text, category text, stat_type text, stat_value numeric,
         season integer
@@ -513,7 +528,7 @@ async function persistNcaafDatasets(
     `;
   }
 
-  if (data.injuries.length > 0) {
+  if (injuries.length > 0) {
     await sql`
       INSERT INTO ncaaf_injuries (
         team, player_name, player_key, position, status, comment, updated_date
@@ -521,7 +536,7 @@ async function persistNcaafDatasets(
       SELECT
         item.team, item.player_name, item.player_key, item.position,
         item.status, item.comment, item.updated_date::timestamptz
-      FROM jsonb_to_recordset(${JSON.stringify(data.injuries)}::jsonb) AS item(
+      FROM jsonb_to_recordset(${JSON.stringify(injuries)}::jsonb) AS item(
         team text, player_name text, player_key text, position text,
         status text, comment text, updated_date text
       )
