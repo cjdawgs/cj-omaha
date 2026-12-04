@@ -212,15 +212,21 @@ async function fetchJson(
   init?: RequestInit,
   timeoutMs = 20_000
 ): Promise<{ response: Response; data: unknown }> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  const response = await fetchImpl(url, { ...init, signal: controller.signal })
-    .finally(() => clearTimeout(timeout));
-  if (!response.ok) {
+  for (let attempt = 0; ; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const response = await fetchImpl(url, { ...init, signal: controller.signal })
+      .finally(() => clearTimeout(timeout));
+    if (response.ok) {
+      return { response, data: await response.json() };
+    }
     const message = (await response.text()).slice(0, 500);
+    if (response.status === 429 && attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+      continue;
+    }
     throw new Error(`${response.status} ${response.statusText}: ${message}`);
   }
-  return { response, data: await response.json() };
 }
 
 async function collectOddsProps(
@@ -439,24 +445,23 @@ async function collectCfbdModelData(
   const baseRequests = [];
   for (const team of scope.teams) {
     const encodedTeam = encodeURIComponent(team);
-    const [schedule, analytics, playerGames] = await Promise.all([
-      fetchJson(fetchImpl, `${CFBD_BASE_URL}/games?year=${season}&team=${encodedTeam}&seasonType=regular`, { headers }, 60_000)
-        .catch((error) => {
-          warnings.push(`CFBD schedule unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
-          return null;
-        }),
-      fetchJson(fetchImpl, `${CFBD_BASE_URL}/stats/season/advanced?year=${season}&team=${encodedTeam}&excludeGarbageTime=true`, { headers }, 60_000)
-        .catch((error) => {
-          warnings.push(`CFBD team analytics unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
-          return null;
-        }),
-      fetchJson(fetchImpl, `${CFBD_BASE_URL}/games/players?year=${season}&team=${encodedTeam}&seasonType=regular`, { headers }, 60_000)
-        .catch((error) => {
-          warnings.push(`CFBD player game stats unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
-          return null;
-        }),
-    ]);
+    const schedule = await fetchJson(fetchImpl, `${CFBD_BASE_URL}/games?year=${season}&team=${encodedTeam}&seasonType=regular`, { headers }, 60_000)
+      .catch((error) => {
+        warnings.push(`CFBD schedule unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      });
+    const analytics = await fetchJson(fetchImpl, `${CFBD_BASE_URL}/stats/season/advanced?year=${season}&team=${encodedTeam}&excludeGarbageTime=true`, { headers }, 60_000)
+      .catch((error) => {
+        warnings.push(`CFBD team analytics unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      });
+    const playerGames = await fetchJson(fetchImpl, `${CFBD_BASE_URL}/games/players?year=${season}&team=${encodedTeam}&seasonType=regular`, { headers }, 60_000)
+      .catch((error) => {
+        warnings.push(`CFBD player game stats unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      });
     baseRequests.push({ schedule, analytics, playerGames });
+    await new Promise((resolve) => setTimeout(resolve, 350));
   }
   const games: NcaafGame[] = [];
   for (const item of baseRequests.flatMap((request) =>
