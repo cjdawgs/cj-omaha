@@ -423,102 +423,6 @@ export default function Home() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
-            <section className="bg-slate-900 border border-emerald-500/20 p-5 rounded-xl space-y-4 shadow-lg shadow-emerald-500/5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-white">NCAAF Data Sync</h2>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Pull live props, CFBD season metrics, and ESPN injuries with one action.
-                    Team filters reduce Odds API credit usage.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    value={ncaafTeamFilter}
-                    onChange={(event) => setNcaafTeamFilter(event.target.value)}
-                    placeholder="Optional teams: Liberty, Utah"
-                    className="w-64 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
-                    aria-label="Teams to sync"
-                  />
-                  <button
-                    type="button"
-                    disabled={isSyncingNcaaf}
-                    onClick={syncNcaafData}
-                    className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-slate-950 font-bold px-4 py-2 rounded-lg text-xs"
-                  >
-                    {isSyncingNcaaf ? 'Syncing NCAAF data…' : 'Sync NCAAF Data'}
-                  </button>
-                  <a
-                    href="/api/ncaaf/export"
-                    className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-4 py-2 rounded-lg text-xs border border-slate-700"
-                  >
-                    Download CSV
-                  </a>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-lg border border-slate-800">
-                <div className="grid grid-cols-[minmax(150px,1.3fr)_0.75fr_0.75fr_0.9fr_auto] gap-3 bg-slate-950 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  <span>Provider</span>
-                  <span>Requests</span>
-                  <span>Records</span>
-                  <span>Usage</span>
-                  <span>Testing control</span>
-                </div>
-                <div className="grid grid-cols-[minmax(150px,1.3fr)_0.75fr_0.75fr_0.9fr_auto] items-center gap-3 border-t border-slate-800 bg-slate-950/60 px-3 py-3 text-xs">
-                  <span className="font-bold text-slate-100">Odds API</span>
-                  <span className="text-slate-300">{ncaafSummary?.provider_usage.odds.requests ?? 0}</span>
-                  <span className="text-slate-300">{ncaafSummary?.provider_usage.odds.records ?? 0}</span>
-                  <span className="text-slate-300">
-                    {ncaafSummary?.provider_usage.odds
-                      ? `${ncaafSummary.provider_usage.odds.credits_spent ?? 0} credits · ${ncaafSummary.provider_usage.odds.credits_remaining ?? '—'} left`
-                      : `${feedCredits?.credits_used ?? '—'} used · ${feedCredits?.credits_remaining ?? '—'} left`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setFreezeOdds((value) => !value)}
-                    className={`min-w-20 px-3 py-1.5 rounded-lg font-bold ${freezeOdds ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-                  >
-                    {freezeOdds ? 'Unfreeze' : 'Freeze'}
-                  </button>
-                </div>
-                <div className="grid grid-cols-[minmax(150px,1.3fr)_0.75fr_0.75fr_0.9fr_auto] items-center gap-3 border-t border-slate-800 bg-slate-950/60 px-3 py-3 text-xs">
-                  <span className="font-bold text-slate-100">College Football Data API</span>
-                  <span className="text-slate-300">{ncaafSummary?.provider_usage.cfbd.requests ?? 0}</span>
-                  <span className="text-slate-300">{ncaafSummary?.provider_usage.cfbd.records ?? 0}</span>
-                  <span className="text-slate-300">CFBD request quota</span>
-                  <button
-                    type="button"
-                    onClick={() => setFreezeCfbd((value) => !value)}
-                    className={`min-w-20 px-3 py-1.5 rounded-lg font-bold ${freezeCfbd ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-                  >
-                    {freezeCfbd ? 'Unfreeze' : 'Freeze'}
-                  </button>
-                </div>
-                <div className="grid grid-cols-[minmax(150px,1.3fr)_0.75fr_0.75fr_0.9fr_auto] items-center gap-3 border-t border-slate-800 bg-slate-950/60 px-3 py-3 text-xs">
-                  <span className="font-bold text-slate-100">ESPN Injury API</span>
-                  <span className="text-slate-300">{ncaafSummary?.provider_usage.espn.requests ?? 0}</span>
-                  <span className="text-slate-300">{ncaafSummary?.provider_usage.espn.records ?? 0}</span>
-                  <span className="text-slate-300">No API credits</span>
-                  <button
-                    type="button"
-                    onClick={() => setFreezeEspn((value) => !value)}
-                    className={`min-w-20 px-3 py-1.5 rounded-lg font-bold ${freezeEspn ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-                  >
-                    {freezeEspn ? 'Unfreeze' : 'Freeze'}
-                  </button>
-                </div>
-              </div>
-
-              {ncaafSummary?.warnings.length ? (
-                <div className="space-y-1">
-                  {ncaafSummary.warnings.map((warning) => (
-                    <p key={warning} className="text-xs text-amber-300" role="status">{warning}</p>
-                  ))}
-                </div>
-              ) : null}
-            </section>
-
             {/* Slate Controls Bar */}
             <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-4 rounded-xl">
               <div className="flex flex-wrap items-center gap-3">
@@ -616,17 +520,74 @@ export default function Home() {
                 {slateStatus && (
                   <span className="text-xs text-slate-300" role="status">{slateStatus}</span>
                 )}
-                {feedCredits && (
-                  <div className="text-[11px] text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
-                    Odds credits: <span className="text-slate-200">{feedCredits.credits_used ?? '—'} used</span>
-                    {' · '}
-                    <span className="text-emerald-300">{feedCredits.credits_remaining ?? '—'} remaining</span>
-                    {' · '}
-                    last refresh: <span className="text-slate-200">{feedCredits.credits_spent} credits</span>
-                    {' · '}
-                    last API call: <span className="text-slate-200">{feedCredits.last_request_credits}</span>
+                {(
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                    <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                      <strong className="text-slate-200">Odds API:</strong>
+                      {ncaafSummary?.provider_usage.odds.requests ?? 0} req · {ncaafSummary?.provider_usage.odds.records ?? 0} rows ·
+                      {' '}{feedCredits?.credits_used ?? '—'} used · {feedCredits?.credits_remaining ?? '—'} left ·
+                      {' '}last {feedCredits?.credits_spent ?? '—'} credits / call {feedCredits?.last_request_credits ?? '—'}
+                      <button
+                        type="button"
+                        onClick={() => setFreezeOdds((value) => !value)}
+                        className={`ml-1 px-2 py-1 rounded font-bold ${freezeOdds ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                      >
+                        {freezeOdds ? 'Unfreeze' : 'Freeze'}
+                      </button>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                      <strong className="text-slate-200">CFBD:</strong>
+                      {ncaafSummary?.provider_usage.cfbd.requests ?? 0} req · {ncaafSummary?.provider_usage.cfbd.records ?? 0} rows
+                      <button
+                        type="button"
+                        onClick={() => setFreezeCfbd((value) => !value)}
+                        className={`ml-1 px-2 py-1 rounded font-bold ${freezeCfbd ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                      >
+                        {freezeCfbd ? 'Unfreeze' : 'Freeze'}
+                      </button>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                      <strong className="text-slate-200">ESPN:</strong>
+                      {ncaafSummary?.provider_usage.espn.requests ?? 0} req · {ncaafSummary?.provider_usage.espn.records ?? 0} rows
+                      <button
+                        type="button"
+                        onClick={() => setFreezeEspn((value) => !value)}
+                        className={`ml-1 px-2 py-1 rounded font-bold ${freezeEspn ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                      >
+                        {freezeEspn ? 'Unfreeze' : 'Freeze'}
+                      </button>
+                    </span>
                   </div>
                 )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={ncaafTeamFilter}
+                    onChange={(event) => setNcaafTeamFilter(event.target.value)}
+                    placeholder="Teams: Liberty, Utah"
+                    className="w-44 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-emerald-500"
+                    aria-label="Teams to sync"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSyncingNcaaf}
+                    onClick={syncNcaafData}
+                    className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px]"
+                  >
+                    {isSyncingNcaaf ? 'Syncing…' : 'Sync NCAAF Data'}
+                  </button>
+                  <a
+                    href="/api/ncaaf/export"
+                    className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
+                  >
+                    Download CSV
+                  </a>
+                </div>
+                {ncaafSummary?.warnings.length ? (
+                  <span className="text-[11px] text-amber-300 max-w-md" role="status">
+                    {ncaafSummary.warnings.join(' ')}
+                  </span>
+                ) : null}
               </div>
 
               {/* Player Search Bar */}
@@ -680,7 +641,12 @@ export default function Home() {
                           </td>
                         <td className="py-3.5 px-4 font-bold text-slate-100">{prop.player} ({prop.team})</td>
                         <td className="py-3.5 px-4 text-slate-300">{prop.propType}</td>
-                        <td className="py-3.5 px-4 text-slate-200">{prop.sportsbookLine} ({prop.sportsbook})</td>
+                        <td className="py-3.5 px-4 text-slate-200">
+                          <span className="font-bold text-emerald-300">
+                            {prop.direction ? `${prop.direction === 'under' ? 'U-' : 'O-'}` : ''}
+                          </span>
+                          {prop.sportsbookLine} ({prop.sportsbook})
+                        </td>
                           <td className="py-3.5 px-4 font-bold text-slate-200">
                             {prop.direction
                               ? `${prop.direction === 'over' ? 'O' : 'U'} ${prop.odds ?? ''}`.trim()
