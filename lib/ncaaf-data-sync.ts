@@ -569,11 +569,18 @@ async function collectCfbdModelData(
   const scopedGameStats = gameStats.filter((stat) =>
     stat.week !== null && retainedWeeks.get(stat.player_key)?.has(stat.week)
   );
+  const slateDateFor = (value: string) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(value));
   const scopedGames = games.filter((game) =>
     game.start_date
-    && game.start_date.slice(0, 10) <= scope.slateDate
+    && slateDateFor(game.start_date) <= scope.slateDate
     && (
-      game.start_date.slice(0, 10) === scope.slateDate
+      slateDateFor(game.start_date) === scope.slateDate
       || scope.teams.includes(game.home_team)
       || scope.teams.includes(game.away_team)
     )

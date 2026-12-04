@@ -211,7 +211,10 @@ export async function GET() {
           game.home_team = player_team.team OR game.away_team = player_team.team
         )
           AND (
-            ("gameTime" IS NOT NULL AND game.start_date::date = prop."gameTime"::date)
+          ("gameTime" IS NOT NULL AND
+            (game.start_date AT TIME ZONE 'America/New_York')::date =
+            (prop."gameTime" AT TIME ZONE 'America/New_York')::date
+          )
             OR
             ("gameTime" IS NULL AND game.start_date >= CURRENT_DATE)
           )
