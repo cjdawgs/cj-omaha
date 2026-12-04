@@ -491,9 +491,10 @@ async function syncSportsDataverse(
 ) {
   try {
     const { asyncBufferFromUrl, parquetReadObjects } = await import('hyparquet');
+    const { compressors } = await import('hyparquet-compressors');
     const url = `${SDV_BASE_URL}/cfb/player_box/parquet/player_box_${season}.parquet`;
     const file = await asyncBufferFromUrl({ url });
-    const rows = await parquetReadObjects({ file });
+    const rows = await parquetReadObjects({ file, compressors });
     if (!sql) return 0;
     let updated = 0;
     for (const row of rows as Array<Record<string, unknown>>) {
