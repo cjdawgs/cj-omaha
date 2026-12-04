@@ -33,6 +33,13 @@ interface PropRecord {
   marketScore?: number;
   gameTime?: string;
   injuryStatus?: string;
+  injuryComment?: string;
+  seasonStats?: Array<{
+    category: string;
+    stat_type: string;
+    stat_value: number;
+    season: number;
+  }>;
   weatherStatus?: string;
   matchupStatus?: string;
   roleStatus?: string;
@@ -118,9 +125,10 @@ export default function Home() {
   const [ncaafTeamFilter, setNcaafTeamFilter] = useState('');
   const [isSyncingNcaaf, setIsSyncingNcaaf] = useState(false);
   const [ncaafSummary, setNcaafSummary] = useState<NcaafSyncSummary | null>(null);
-  const [freezeOdds, setFreezeOdds] = useState(false);
+  const [freezeOdds, setFreezeOdds] = useState(true);
   const [freezeCfbd, setFreezeCfbd] = useState(false);
   const [freezeEspn, setFreezeEspn] = useState(false);
+  const [freezeStateLoaded, setFreezeStateLoaded] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -230,6 +238,36 @@ export default function Home() {
       console.error('Failed to fetch feed credit status:', error);
     }
   };
+
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem('cj-omaha-provider-freezes');
+      if (stored) {
+        const parsed = JSON.parse(stored) as {
+          odds?: boolean;
+          cfbd?: boolean;
+          espn?: boolean;
+        };
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setFreezeOdds(parsed.odds ?? true);
+        setFreezeCfbd(parsed.cfbd ?? false);
+        setFreezeEspn(parsed.espn ?? false);
+      }
+    } catch (error) {
+      console.error('Failed to restore provider freeze state:', error);
+    } finally {
+      setFreezeStateLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!freezeStateLoaded) return;
+    window.localStorage.setItem('cj-omaha-provider-freezes', JSON.stringify({
+      odds: freezeOdds,
+      cfbd: freezeCfbd,
+      espn: freezeEspn,
+    }));
+  }, [freezeOdds, freezeCfbd, freezeEspn, freezeStateLoaded]);
 
   useEffect(() => {
     void fetchProps();
@@ -659,6 +697,8 @@ export default function Home() {
                                 ? `${prop.bookmakers_count}-book line${prop.consensus_line != null ? `; consensus ${prop.consensus_line}` : ''}; `
                                 : `${prop.sportsbook} line; `}
                               {prop.roster_verified ? 'roster verified; ' : 'roster unverified; '}
+                              {prop.injuryStatus ? `injury: ${prop.injuryStatus}; ` : 'injury feed clear/no report; '}
+                              {prop.seasonStats?.length ? `${prop.seasonStats.length} CFBD metrics; ` : ''}
                               {prop.missingGates?.length
                                 ? `needs ${prop.missingGates.join(', ')}`
                                 : 'all required inputs verified'}
@@ -669,7 +709,11 @@ export default function Home() {
                           </td>
                           <td className="py-3.5 px-4 text-slate-300">
                             {prop.source === 'odds_api'
-                              ? `The Odds API${prop.roster_verified ? ' + ESPN roster' : ''}`
+                              ? [
+                                  'The Odds API',
+                                  prop.seasonStats?.length ? 'CFBD' : null,
+                                  prop.roster_verified || prop.injuryStatus ? 'ESPN' : null,
+                                ].filter(Boolean).join(' + ')
                               : 'Manual / clipboard'}
                           </td>
                       </tr>

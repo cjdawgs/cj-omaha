@@ -13,7 +13,46 @@ export async function GET() {
   try {
     await ensureAppPropsTable();
 
-    const props = await sql`SELECT * FROM app_props ORDER BY id DESC`;
+    const props = await sql`
+      SELECT
+        prop.*,
+        COALESCE(stats.season_stats, '[]'::jsonb) AS "seasonStats",
+        injury.status AS "injuryStatus",
+        injury.comment AS "injuryComment",
+        injury.updated_date AS "injuryUpdatedDate"
+      FROM app_props prop
+      LEFT JOIN LATERAL (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'category', stat.category,
+            'stat_type', stat.stat_type,
+            'stat_value', stat.stat_value,
+            'season', stat.season
+          )
+          ORDER BY stat.category, stat.stat_type
+        ) AS season_stats
+        FROM ncaaf_player_stats stat
+        WHERE stat.player_key = regexp_replace(
+          regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
+          '[^a-z0-9]',
+          '',
+          'g'
+        )
+      ) stats ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT status, comment, updated_date
+        FROM ncaaf_injuries current_injury
+        WHERE current_injury.player_key = regexp_replace(
+          regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
+          '[^a-z0-9]',
+          '',
+          'g'
+        )
+        ORDER BY current_injury.updated_date DESC NULLS LAST
+        LIMIT 1
+      ) injury ON TRUE
+      ORDER BY prop.id DESC
+    `;
     return NextResponse.json(props);
   } catch (error) {
     console.error('Failed to fetch props:', error);
