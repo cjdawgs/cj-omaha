@@ -68,28 +68,6 @@ interface ProviderUsage {
   frozen: boolean;
 }
 
-interface EnrichedNcaafProp {
-  record_id: string;
-  game_id: string;
-  matchup: string;
-  commence_time: string;
-  bookmaker: string;
-  player_name: string;
-  player_key: string;
-  market: string;
-  selection: string;
-  line: number | null;
-  odds: number | null;
-  injury_status: string | null;
-  injury_comment: string | null;
-  season_stats: Array<{
-    category: string;
-    stat_type: string;
-    stat_value: number;
-    season: number;
-  }>;
-}
-
 const getConfidenceTier = (score: number) => {
   if (score >= 70) return { label: 'Elite', color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 shadow-emerald-500/10' };
   if (score >= 65) return { label: 'High Confidence', color: 'bg-teal-500/20 text-teal-300 border-teal-500/40' };
@@ -140,8 +118,6 @@ export default function Home() {
   const [ncaafTeamFilter, setNcaafTeamFilter] = useState('');
   const [isSyncingNcaaf, setIsSyncingNcaaf] = useState(false);
   const [ncaafSummary, setNcaafSummary] = useState<NcaafSyncSummary | null>(null);
-  const [enrichedProps, setEnrichedProps] = useState<EnrichedNcaafProp[]>([]);
-  const [ncaafSearch, setNcaafSearch] = useState('');
   const [freezeOdds, setFreezeOdds] = useState(false);
   const [freezeCfbd, setFreezeCfbd] = useState(false);
   const [freezeEspn, setFreezeEspn] = useState(false);
@@ -255,22 +231,10 @@ export default function Home() {
     }
   };
 
-  const fetchEnrichedNcaafProps = async () => {
-    try {
-      const response = await fetch('/api/ncaaf/props');
-      if (!response.ok) return;
-      const data = await response.json();
-      if (Array.isArray(data)) setEnrichedProps(data);
-    } catch (error) {
-      console.error('Failed to fetch enriched NCAAF props:', error);
-    }
-  };
-
   useEffect(() => {
     void fetchProps();
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchFeedCredits();
-    void fetchEnrichedNcaafProps();
   }, []);
 
   const syncNcaafData = async () => {
@@ -291,7 +255,6 @@ export default function Home() {
         throw new Error(data.error || 'NCAAF data sync failed');
       }
       setNcaafSummary(data);
-      await fetchEnrichedNcaafProps();
     } catch (error) {
       setNcaafSummary({
         props_count: 0,
@@ -390,18 +353,6 @@ export default function Home() {
     [rankedProps, topLimit]
   );
 
-  const filteredEnrichedProps = useMemo(() => {
-    const query = ncaafSearch.trim().toLowerCase();
-    if (!query) return enrichedProps.slice(0, 500);
-    return enrichedProps.filter((prop) =>
-      prop.player_name.toLowerCase().includes(query)
-      || prop.matchup.toLowerCase().includes(query)
-      || prop.market.toLowerCase().includes(query)
-      || prop.bookmaker.toLowerCase().includes(query)
-      || prop.injury_status?.toLowerCase().includes(query)
-    ).slice(0, 500);
-  }, [enrichedProps, ncaafSearch]);
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased flex flex-col">
       <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-40">
@@ -468,158 +419,66 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">
-                <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
-                  <div>
-                    <div className="font-bold text-slate-100">Odds API</div>
-                    <div className="text-slate-400 mt-1">
-                      {ncaafSummary?.provider_usage.odds
-                        ? `${ncaafSummary.provider_usage.odds.requests} requests · ${ncaafSummary.provider_usage.odds.records} rows · ${ncaafSummary.provider_usage.odds.credits_spent ?? 0} credits · ${ncaafSummary.provider_usage.odds.credits_remaining ?? '—'} remaining`
-                        : `${feedCredits?.credits_used ?? '—'} used · ${feedCredits?.credits_remaining ?? '—'} remaining`}
-                    </div>
-                  </div>
+              <div className="overflow-hidden rounded-lg border border-slate-800">
+                <div className="grid grid-cols-[minmax(150px,1.3fr)_0.75fr_0.75fr_0.9fr_auto] gap-3 bg-slate-950 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <span>Provider</span>
+                  <span>Requests</span>
+                  <span>Records</span>
+                  <span>Usage</span>
+                  <span>Testing control</span>
+                </div>
+                <div className="grid grid-cols-[minmax(150px,1.3fr)_0.75fr_0.75fr_0.9fr_auto] items-center gap-3 border-t border-slate-800 bg-slate-950/60 px-3 py-3 text-xs">
+                  <span className="font-bold text-slate-100">Odds API</span>
+                  <span className="text-slate-300">{ncaafSummary?.provider_usage.odds.requests ?? 0}</span>
+                  <span className="text-slate-300">{ncaafSummary?.provider_usage.odds.records ?? 0}</span>
+                  <span className="text-slate-300">
+                    {ncaafSummary?.provider_usage.odds
+                      ? `${ncaafSummary.provider_usage.odds.credits_spent ?? 0} credits · ${ncaafSummary.provider_usage.odds.credits_remaining ?? '—'} left`
+                      : `${feedCredits?.credits_used ?? '—'} used · ${feedCredits?.credits_remaining ?? '—'} left`}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setFreezeOdds((value) => !value)}
-                    className={`px-3 py-1.5 rounded-lg font-bold ${freezeOdds ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                    className={`min-w-20 px-3 py-1.5 rounded-lg font-bold ${freezeOdds ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
                   >
                     {freezeOdds ? 'Unfreeze' : 'Freeze'}
                   </button>
                 </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
-                  <div>
-                    <div className="font-bold text-slate-100">College Football Data API</div>
-                    <div className="text-slate-400 mt-1">
-                      {ncaafSummary?.provider_usage.cfbd
-                        ? `${ncaafSummary.provider_usage.cfbd.requests} requests · ${ncaafSummary.provider_usage.cfbd.records} stat rows`
-                        : 'Not pulled this session'}
-                    </div>
-                  </div>
+                <div className="grid grid-cols-[minmax(150px,1.3fr)_0.75fr_0.75fr_0.9fr_auto] items-center gap-3 border-t border-slate-800 bg-slate-950/60 px-3 py-3 text-xs">
+                  <span className="font-bold text-slate-100">College Football Data API</span>
+                  <span className="text-slate-300">{ncaafSummary?.provider_usage.cfbd.requests ?? 0}</span>
+                  <span className="text-slate-300">{ncaafSummary?.provider_usage.cfbd.records ?? 0}</span>
+                  <span className="text-slate-300">CFBD request quota</span>
                   <button
                     type="button"
                     onClick={() => setFreezeCfbd((value) => !value)}
-                    className={`px-3 py-1.5 rounded-lg font-bold ${freezeCfbd ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                    className={`min-w-20 px-3 py-1.5 rounded-lg font-bold ${freezeCfbd ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
                   >
                     {freezeCfbd ? 'Unfreeze' : 'Freeze'}
                   </button>
                 </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
-                  <div>
-                    <div className="font-bold text-slate-100">ESPN Injury API</div>
-                    <div className="text-slate-400 mt-1">
-                      {ncaafSummary?.provider_usage.espn
-                        ? `${ncaafSummary.provider_usage.espn.requests} requests · ${ncaafSummary.provider_usage.espn.records} injury rows`
-                        : 'Not pulled this session'}
-                    </div>
-                  </div>
+                <div className="grid grid-cols-[minmax(150px,1.3fr)_0.75fr_0.75fr_0.9fr_auto] items-center gap-3 border-t border-slate-800 bg-slate-950/60 px-3 py-3 text-xs">
+                  <span className="font-bold text-slate-100">ESPN Injury API</span>
+                  <span className="text-slate-300">{ncaafSummary?.provider_usage.espn.requests ?? 0}</span>
+                  <span className="text-slate-300">{ncaafSummary?.provider_usage.espn.records ?? 0}</span>
+                  <span className="text-slate-300">No API credits</span>
                   <button
                     type="button"
                     onClick={() => setFreezeEspn((value) => !value)}
-                    className={`px-3 py-1.5 rounded-lg font-bold ${freezeEspn ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
+                    className={`min-w-20 px-3 py-1.5 rounded-lg font-bold ${freezeEspn ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
                   >
                     {freezeEspn ? 'Unfreeze' : 'Freeze'}
                   </button>
                 </div>
               </div>
 
-              {ncaafSummary && (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
-                    <div className="bg-slate-950 rounded-lg p-3">
-                      <div className="text-slate-500">Prop lines</div>
-                      <div className="text-lg font-bold text-white">{ncaafSummary.props_count}</div>
-                    </div>
-                    <div className="bg-slate-950 rounded-lg p-3">
-                      <div className="text-slate-500">Season stats</div>
-                      <div className="text-lg font-bold text-white">{ncaafSummary.stats_count}</div>
-                    </div>
-                    <div className="bg-slate-950 rounded-lg p-3">
-                      <div className="text-slate-500">Injuries</div>
-                      <div className="text-lg font-bold text-white">{ncaafSummary.injuries_count}</div>
-                    </div>
-                    <div className="bg-slate-950 rounded-lg p-3">
-                      <div className="text-slate-500">Credits this request</div>
-                      <div className="text-lg font-bold text-amber-300">{ncaafSummary.credits_spent}</div>
-                    </div>
-                    <div className="bg-slate-950 rounded-lg p-3">
-                      <div className="text-slate-500">Credits remaining</div>
-                      <div className="text-lg font-bold text-emerald-300">
-                        {ncaafSummary.credits_remaining ?? '—'}
-                      </div>
-                    </div>
-                  </div>
+              {ncaafSummary?.warnings.length ? (
+                <div className="space-y-1">
                   {ncaafSummary.warnings.map((warning) => (
                     <p key={warning} className="text-xs text-amber-300" role="status">{warning}</p>
                   ))}
                 </div>
-              )}
-
-              <div className="flex items-center justify-between gap-3">
-                <input
-                  value={ncaafSearch}
-                  onChange={(event) => setNcaafSearch(event.target.value)}
-                  placeholder="Search synced player, matchup, market, book, or injury status…"
-                  className="w-full max-w-xl bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
-                />
-                <span className="text-xs text-slate-500 whitespace-nowrap">
-                  {filteredEnrichedProps.length} of {enrichedProps.length} rows
-                </span>
-              </div>
-
-              <div className="overflow-x-auto rounded-xl border border-slate-800 max-h-[420px]">
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-slate-950 text-slate-400 uppercase text-[10px]">
-                    <tr>
-                      <th className="px-3 py-2">Player</th>
-                      <th className="px-3 py-2">Matchup</th>
-                      <th className="px-3 py-2">Market</th>
-                      <th className="px-3 py-2">Selection / Line</th>
-                      <th className="px-3 py-2">Odds / Book</th>
-                      <th className="px-3 py-2">Injury</th>
-                      <th className="px-3 py-2">Season stats</th>
-                      <th className="px-3 py-2">Data source</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800">
-                    {filteredEnrichedProps.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="px-3 py-8 text-center text-slate-500">
-                          No enriched props synced yet. Optionally enter teams, then click Sync NCAAF Data.
-                        </td>
-                      </tr>
-                    ) : filteredEnrichedProps.map((prop) => (
-                      <tr key={prop.record_id} className="hover:bg-slate-800/40">
-                        <td className="px-3 py-3 font-bold text-slate-100">{prop.player_name}</td>
-                        <td className="px-3 py-3 text-slate-300">{prop.matchup}</td>
-                        <td className="px-3 py-3 text-slate-300">{prop.market}</td>
-                        <td className="px-3 py-3 text-slate-200">
-                          {prop.selection}{prop.line == null ? '' : ` ${prop.line}`}
-                        </td>
-                        <td className="px-3 py-3 text-slate-300">
-                          {prop.odds ?? '—'} / {prop.bookmaker}
-                        </td>
-                        <td className="px-3 py-3 text-slate-300">
-                          <span className={prop.injury_status ? 'text-amber-300' : 'text-emerald-300'}>
-                            {prop.injury_status || 'No report'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3 text-slate-400 max-w-xs">
-                          {prop.season_stats?.length
-                            ? prop.season_stats.slice(0, 5).map((stat) =>
-                              `${stat.category}/${stat.stat_type}: ${stat.stat_value}`
-                            ).join(' • ')
-                            : 'No season metrics'}
-                        </td>
-                        <td className="px-3 py-3 text-slate-400">
-                          The Odds API
-                          {prop.season_stats?.length ? ' + CFBD' : ''}
-                          {prop.injury_status ? ' + ESPN' : ''}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              ) : null}
             </section>
 
             {/* Slate Controls Bar */}
