@@ -64,10 +64,28 @@ export async function GET(request: Request) {
     const apiKey = process.env.ODDS_API_KEY;
 
     if (!apiKey) {
-      return NextResponse.json({ 
-        success: false, 
-        message: 'No live API key found. Please configure ODDS_API_KEY in your Vercel Project Environment Variables to fetch real-time sports data.' 
-      }, { status: 400 });
+      const cachedProps = league === 'ALL'
+        ? await sql`
+            SELECT count(*)::int AS count
+            FROM app_props
+            WHERE "gameTime"::date = ${date}::date
+          `
+        : await sql`
+            SELECT count(*)::int AS count
+            FROM app_props
+            WHERE league = ${league}
+              AND "gameTime"::date = ${date}::date
+          `;
+      const count = cachedProps[0]?.count ?? 0;
+
+      return NextResponse.json({
+        success: true,
+        count,
+        mode: 'cached',
+        message: count > 0
+          ? `Showing ${count} current Neon props. Configure ODDS_API_KEY in Vercel to refresh live.`
+          : 'No stored props are available yet. Configure ODDS_API_KEY in Vercel to enable live loading.',
+      });
     }
 
     const markets = Object.keys(marketDetails).join(',');
