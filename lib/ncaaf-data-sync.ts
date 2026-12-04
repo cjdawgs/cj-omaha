@@ -506,9 +506,11 @@ async function collectCfbdModelData(
   }
 
   const gameStats: NcaafPlayerGameStat[] = [];
+  const gameWeekById = new Map(games.map((game) => [game.game_id, game.week]));
   for (const result of baseRequests) {
     for (const item of (result.playerGames?.data as Array<Record<string, unknown>> | undefined) ?? []) {
-      const week = asNumber(item.week);
+      const itemGameId = String(item.gameId ?? item.id ?? '');
+      const week = asNumber(item.week) ?? gameWeekById.get(itemGameId) ?? null;
       const gameId = String(item.gameId ?? item.id ?? `${season}-${week}`);
       const gameDate = item.startDate ? String(item.startDate).slice(0, 10) : null;
       const teams = Array.isArray(item.teams)
