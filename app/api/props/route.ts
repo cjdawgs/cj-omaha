@@ -44,18 +44,21 @@ export async function GET() {
           AVG(stat_value) FILTER (WHERE game_rank <= 3) AS stat_value
         FROM ranked_game_stats
         GROUP BY player_key, season, ranked_game_stats.category, ranked_game_stats.stat_type
+        HAVING COUNT(*) FILTER (WHERE game_rank <= 3) >= 3
         UNION ALL
         SELECT player_key, season, 'recent5'::text AS category,
           (category || ':' || stat_type) AS stat_type,
           AVG(stat_value) FILTER (WHERE game_rank <= 5) AS stat_value
         FROM ranked_game_stats
         GROUP BY player_key, season, ranked_game_stats.category, ranked_game_stats.stat_type
+        HAVING COUNT(*) FILTER (WHERE game_rank <= 5) >= 5
         UNION ALL
         SELECT player_key, season, 'recent10'::text AS category,
           (category || ':' || stat_type) AS stat_type,
           AVG(stat_value) FILTER (WHERE game_rank <= 10) AS stat_value
         FROM ranked_game_stats
         GROUP BY player_key, season, ranked_game_stats.category, ranked_game_stats.stat_type
+        HAVING COUNT(*) FILTER (WHERE game_rank <= 10) >= 10
       ),
       stat_percentiles AS MATERIALIZED (
         SELECT
