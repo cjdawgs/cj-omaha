@@ -41,6 +41,25 @@ interface PropRecord {
     percentile?: number;
     season: number;
   }>;
+  gameContext?: {
+    opponent: string;
+    team: string;
+    venue: string | null;
+    indoor: boolean | null;
+    neutralSite: boolean | null;
+    conferenceGame: boolean | null;
+    restDays: number | null;
+  } | null;
+  opponentAnalytics?: Array<{
+    stat_type: string;
+    stat_value: number;
+    percentile: number;
+  }> | null;
+  teamAnalytics?: Array<{
+    stat_type: string;
+    stat_value: number;
+    percentile: number;
+  }> | null;
   weatherStatus?: string;
   matchupStatus?: string;
   roleStatus?: string;
@@ -85,7 +104,6 @@ const getConfidenceTier = (score: number) => {
 };
 
 const calculatePropEdge = (prop: PropRecord) => {
-  const recentProd = prop.recentProdScore == null ? undefined : Number(prop.recentProdScore);
   const workload = prop.workloadScore == null ? undefined : Number(prop.workloadScore);
   const matchup = prop.matchupScore == null ? undefined : Number(prop.matchupScore);
   const market = prop.marketScore == null ? undefined : Number(prop.marketScore);
@@ -105,19 +123,44 @@ const calculatePropEdge = (prop: PropRecord) => {
   const positionMarketHistory = prop.bookmakers_count
     ? Math.min(100, 40 + prop.bookmakers_count * 12)
     : undefined;
+  const getRecent = (window: string) =>
+    prop.seasonStats?.find((stat) =>
+      stat.category === window
+      && stat.stat_type === `${statProfile.category}:${statProfile.target}`
+    )?.percentile;
+  const opponentMetric = prop.propType.includes('Rushing')
+    ? 'defense.rushingPlays.ppa'
+    : 'defense.passingPlays.ppa';
+  const opponentDefense = prop.opponentAnalytics
+    ?.find((metric) => metric.stat_type === opponentMetric)?.percentile;
+  const gameScriptPace = prop.teamAnalytics
+    ?.find((metric) => metric.stat_type === 'offense.plays')?.percentile;
+  const weatherVenue = prop.gameContext
+    ? prop.gameContext.indoor === true ? 90 : prop.gameContext.venue ? 55 : undefined
+    : undefined;
+  const restTravelSituational = prop.gameContext?.restDays == null
+    ? undefined
+    : Math.max(35, Math.min(100, 55 + prop.gameContext.restDays * 5
+      - (prop.gameContext.neutralSite ? 10 : 0)
+      - (prop.gameContext.conferenceGame ? 5 : 0)));
 
   return calculateNcaaModel3_2({
-    recent3: recentProd,
+    recent3: getRecent('recent3'),
+    recent5: getRecent('recent5'),
+    recent10: getRecent('recent10'),
     season,
     positionMarketHistory,
+    weatherVenue,
     roleHealthWorkload: workload ?? roleHealthWorkload,
-    opponentDefense: matchup,
+    opponentDefense: matchup ?? opponentDefense,
     opportunityEfficiency,
+    gameScriptPace,
+    restTravelSituational,
     marketLineValue: market,
     exactLineVerified: Boolean(prop.sportsbook && Number.isFinite(line)),
-    injuryStatusVerified: Boolean(prop.injuryStatus),
-    weatherVerified: prop.weatherStatus !== undefined,
-    matchupVerified: prop.matchupStatus !== undefined,
+    injuryStatusVerified: prop.injuryStatus !== undefined,
+    weatherVerified: weatherVenue !== undefined,
+    matchupVerified: matchup !== undefined || opponentDefense !== undefined,
     roleVerified: prop.roster_verified === true || prop.roleStatus !== undefined,
     sportsbookLine: line,
     direction: prop.direction,
@@ -132,6 +175,7 @@ export default function Home() {
   const [leagueFilter, setLeagueFilter] = useState('NCAA');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
   const [timeSlotFilter, setTimeSlotFilter] = useState<TimeSlot>('ALL');
+  const [recentWindow, setRecentWindow] = useState<3 | 5 | 10>(5);
   const [topLimit, setTopLimit] = useState<number>(20);
   
   const [searchQuery, setSearchQuery] = useState('');
@@ -302,6 +346,9 @@ export default function Home() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           teamFilter: ncaafTeamFilter,
+          slateDate: selectedDate,
+          timeSlot: timeSlotFilter,
+          recentWindow,
           freezeOdds,
           freezeCfbd,
           freezeEspn,
@@ -368,7 +415,8 @@ export default function Home() {
       const isMarketOnly = prop.recentProdScore == null
         && prop.workloadScore == null
         && prop.matchupScore == null
-        && !prop.seasonStats?.length;
+        && !prop.seasonStats?.length
+        && !prop.opponentAnalytics?.length;
       return {
         ...prop,
         ...calc,
@@ -484,6 +532,25 @@ export default function Home() {
                       }`}
                     >
                       {slot === 'EARLY' ? 'Early (12-2PM)' : slot === 'AFTERNOON' ? 'Afternoon (2-7PM)' : slot === 'LATE' ? 'Late (7PM+)' : 'All Slots'}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Top Ranking Limit Selector */}
+                <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                  <span className="px-2 text-slate-400 font-semibold">Form:</span>
+                  {([3, 5, 10] as const).map((window) => (
+                    <button
+                      key={window}
+                      type="button"
+                      onClick={() => setRecentWindow(window)}
+                      className={`px-2.5 py-1.5 rounded-lg font-semibold ${
+                        recentWindow === window
+                          ? 'bg-emerald-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Last {window}
                     </button>
                   ))}
                 </div>
@@ -691,6 +758,26 @@ export default function Home() {
                                   </span>
                                 </span>
                               ) : null}
+                              {prop.gameContext ? (
+                                <span className="block mt-2 border-t border-slate-800 pt-2">
+                                  <strong className="text-slate-100">Game / opponent context:</strong>
+                                  <span className="block mt-1 text-slate-400">
+                                    {prop.gameContext.team} vs {prop.gameContext.opponent}
+                                    {' · '}{prop.gameContext.venue || 'venue unavailable'}
+                                    {' · '}{prop.gameContext.indoor == null ? 'venue type unknown' : prop.gameContext.indoor ? 'indoor' : 'outdoor'}
+                                    {' · '}{prop.gameContext.restDays == null ? 'rest unavailable' : `${prop.gameContext.restDays} days rest`}
+                                    {' · '}{prop.gameContext.neutralSite ? 'neutral site' : 'standard site'}
+                                  </span>
+                                  <span className="block mt-1 text-slate-400">
+                                    Opponent defense PPA:{' '}
+                                    {prop.opponentAnalytics
+                                      ?.filter((metric) => metric.stat_type.endsWith('.ppa'))
+                                      .slice(0, 4)
+                                      .map((metric) => `${metric.stat_type}: ${metric.percentile}th pctile`)
+                                      .join(' · ') || ' unavailable'}
+                                  </span>
+                                </span>
+                              ) : null}
                               <span className="block mt-2 border-t border-slate-800 pt-2 text-slate-400">
                                 {prop.evidenceStatus.toUpperCase()} evidence. The score is an evidence/readiness
                                 ranking, not a guaranteed hit rate. Missing recent games, opponent defense,
@@ -732,6 +819,7 @@ export default function Home() {
                               {prop.roster_verified ? 'roster verified; ' : 'roster unverified; '}
                               {prop.injuryStatus ? `injury: ${prop.injuryStatus}; ` : 'injury feed clear/no report; '}
                               {prop.seasonStats?.length ? `${prop.seasonStats.length} CFBD metrics; ` : ''}
+                              {prop.gameContext?.opponent ? `vs ${prop.gameContext.opponent}; ` : ''}
                               {prop.missingGates?.length
                                 ? `needs ${prop.missingGates.join(', ')}`
                                 : 'all required inputs verified'}

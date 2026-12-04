@@ -8,6 +8,9 @@ export async function POST(request: Request) {
     const body = await request.json() as {
       teamFilter?: string;
       season?: number;
+      slateDate?: string;
+      timeSlot?: string;
+      recentWindow?: 3 | 5 | 10;
       freezeOdds?: boolean;
       freezeCfbd?: boolean;
       freezeEspn?: boolean;

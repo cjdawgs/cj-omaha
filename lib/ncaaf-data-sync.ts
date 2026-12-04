@@ -167,7 +167,15 @@ export interface NcaafDatasetBatch {
   gameStats: NcaafPlayerGameStat[];
   teamAnalytics: NcaafTeamAnalytic[];
   games: NcaafGame[];
+  scope?: NcaafModelScope;
   summary: NcaafSyncSummary;
+}
+
+export interface NcaafModelScope {
+  teams: string[];
+  playerKeys: string[];
+  slateDate: string;
+  recentWindow: 3 | 5 | 10;
 }
 
 export function normalize_player_key(name: string): string {
@@ -409,28 +417,40 @@ async function collectCfbdModelData(
   fetchImpl: typeof fetch,
   apiKey: string,
   season: number,
-  warnings: string[]
+  warnings: string[],
+  scope?: NcaafModelScope
 ) {
   const headers = { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' };
-  const baseRequests = await Promise.all([
-    fetchJson(fetchImpl, `${CFBD_BASE_URL}/games?year=${season}&seasonType=regular`, { headers }, 60_000)
-      .catch((error) => {
-        warnings.push(`CFBD schedule unavailable: ${error instanceof Error ? error.message : String(error)}`);
-        return null;
-      }),
-    fetchJson(fetchImpl, `${CFBD_BASE_URL}/stats/season/advanced?year=${season}&excludeGarbageTime=true`, { headers }, 60_000)
-      .catch((error) => {
-        warnings.push(`CFBD team analytics unavailable: ${error instanceof Error ? error.message : String(error)}`);
-        return null;
-      }),
-    fetchJson(fetchImpl, `${CFBD_BASE_URL}/calendar?year=${season}&seasonType=regular`, { headers }, 60_000)
-      .catch((error) => {
-        warnings.push(`CFBD calendar unavailable: ${error instanceof Error ? error.message : String(error)}`);
-        return null;
-      }),
-  ]);
+  if (!scope || scope.teams.length === 0) {
+    warnings.push('No active slate teams were found; CFBD game/analytics requests were skipped.');
+    return { games: [], teamAnalytics: [], gameStats: [], requests: 0 };
+  }
+  const targetPlayers = new Set(scope.playerKeys);
+  const baseRequests = await Promise.all(scope.teams.map(async (team) => {
+    const encodedTeam = encodeURIComponent(team);
+    const [schedule, analytics, playerGames] = await Promise.all([
+      fetchJson(fetchImpl, `${CFBD_BASE_URL}/games?year=${season}&team=${encodedTeam}&seasonType=regular`, { headers }, 60_000)
+        .catch((error) => {
+          warnings.push(`CFBD schedule unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+          return null;
+        }),
+      fetchJson(fetchImpl, `${CFBD_BASE_URL}/stats/season/advanced?year=${season}&team=${encodedTeam}&excludeGarbageTime=true`, { headers }, 60_000)
+        .catch((error) => {
+          warnings.push(`CFBD team analytics unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+          return null;
+        }),
+      fetchJson(fetchImpl, `${CFBD_BASE_URL}/games/players?year=${season}&team=${encodedTeam}&seasonType=regular`, { headers }, 60_000)
+        .catch((error) => {
+          warnings.push(`CFBD player game stats unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+          return null;
+        }),
+    ]);
+    return { schedule, analytics, playerGames };
+  }));
   const games: NcaafGame[] = [];
-  for (const item of (baseRequests[0]?.data as Array<Record<string, unknown>> | undefined) ?? []) {
+  for (const item of baseRequests.flatMap((request) =>
+    (request.schedule?.data as Array<Record<string, unknown>> | undefined) ?? []
+  )) {
     if (!item.homeTeam || !item.awayTeam) continue;
     games.push({
       game_id: String(item.id),
@@ -465,37 +485,19 @@ async function collectCfbdModelData(
       }
     }
   };
-  for (const item of (baseRequests[1]?.data as Array<Record<string, unknown>> | undefined) ?? []) {
+  for (const item of baseRequests.flatMap((request) =>
+    (request.analytics?.data as Array<Record<string, unknown>> | undefined) ?? []
+  )) {
     const team = String(item.team ?? '');
     if (!team) continue;
     flatten(team, item.offense, 'offense');
     flatten(team, item.defense, 'defense');
   }
 
-  const completedWeeks = [...new Set(
-    ((baseRequests[2]?.data as Array<Record<string, unknown>> | undefined) ?? [])
-      .filter((item) => !item.endDate || new Date(String(item.endDate)) <= new Date())
-      .map((item) => asNumber(item.week))
-      .filter((week): week is number => week !== null && week > 0)
-  )];
-  const weekResults = await Promise.all(completedWeeks.map(async (week) => {
-    try {
-      return await fetchJson(
-        fetchImpl,
-        `${CFBD_BASE_URL}/games/players?year=${season}&week=${week}&seasonType=regular`,
-        { headers },
-        60_000
-      );
-    } catch (error) {
-      warnings.push(`CFBD week ${week} player stats unavailable: ${error instanceof Error ? error.message : String(error)}`);
-      return null;
-    }
-  }));
-
   const gameStats: NcaafPlayerGameStat[] = [];
-  for (const [index, result] of weekResults.entries()) {
-    const week = completedWeeks[index];
-    for (const item of (result?.data as Array<Record<string, unknown>> | undefined) ?? []) {
+  for (const result of baseRequests) {
+    for (const item of (result.playerGames?.data as Array<Record<string, unknown>> | undefined) ?? []) {
+      const week = asNumber(item.week);
       const gameId = String(item.gameId ?? item.id ?? `${season}-${week}`);
       const gameDate = item.startDate ? String(item.startDate).slice(0, 10) : null;
       const teams = Array.isArray(item.teams)
@@ -518,6 +520,7 @@ async function collectCfbdModelData(
               const playerName = String(athlete.name ?? athlete.player ?? '');
               const statValue = asNumber(athlete.stat ?? athlete.value);
               if (!playerName || !team || statValue === null) continue;
+              if (!targetPlayers.has(normalize_player_key(playerName))) continue;
               gameStats.push({
                 game_id: gameId,
                 game_date: gameDate,
@@ -536,12 +539,38 @@ async function collectCfbdModelData(
       }
     }
   }
+  const recentWindow = scope.recentWindow;
+  const playerWeeks = new Map<string, number[]>();
+  for (const stat of gameStats) {
+    if (stat.week === null) continue;
+    const weeks = playerWeeks.get(stat.player_key) ?? [];
+    if (!weeks.includes(stat.week)) weeks.push(stat.week);
+    playerWeeks.set(stat.player_key, weeks);
+  }
+  const retainedWeeks = new Map(
+    [...playerWeeks].map(([playerKey, weeks]) => [
+      playerKey,
+      new Set(weeks.sort((left, right) => right - left).slice(0, recentWindow)),
+    ])
+  );
+  const scopedGameStats = gameStats.filter((stat) =>
+    stat.week !== null && retainedWeeks.get(stat.player_key)?.has(stat.week)
+  );
+  const scopedGames = games.filter((game) =>
+    game.start_date
+    && game.start_date.slice(0, 10) <= scope.slateDate
+    && (
+      game.start_date.slice(0, 10) === scope.slateDate
+      || scope.teams.includes(game.home_team)
+      || scope.teams.includes(game.away_team)
+    )
+  );
 
   return {
-    games,
+    games: scopedGames,
     teamAnalytics,
-    gameStats,
-    requests: baseRequests.length + completedWeeks.length,
+    gameStats: scopedGameStats,
+    requests: baseRequests.length * 3,
   };
 }
 
@@ -549,9 +578,13 @@ export async function collectNcaafDatasets(
   input: {
     teamFilter?: string;
     season?: number;
+    slateDate?: string;
+    timeSlot?: string;
+    recentWindow?: 3 | 5 | 10;
     freezeOdds?: boolean;
     freezeCfbd?: boolean;
     freezeEspn?: boolean;
+    modelScope?: NcaafModelScope;
   } = {},
   fetchImpl: typeof fetch = fetch
 ) {
@@ -590,7 +623,7 @@ export async function collectNcaafDatasets(
   } else if (cfbdKey) {
     cfbdRequests = 2;
     stats = await collectCfbdStats(fetchImpl, cfbdKey, season, warnings);
-    const modelData = await collectCfbdModelData(fetchImpl, cfbdKey, season, warnings);
+    const modelData = await collectCfbdModelData(fetchImpl, cfbdKey, season, warnings, input.modelScope);
     cfbdRequests += modelData.requests;
     gameStats = modelData.gameStats;
     teamAnalytics = modelData.teamAnalytics;
@@ -615,6 +648,7 @@ export async function collectNcaafDatasets(
     gameStats,
     teamAnalytics,
     games,
+    scope: input.modelScope,
     summary: {
       props_count: odds.props.length,
       stats_count: stats.length,
@@ -680,6 +714,26 @@ async function persistNcaafDatasets(
   const games = [...new Map(
     data.games.map((game) => [game.game_id, game])
   ).values()];
+  if (data.scope) {
+    const playerKeys = data.scope.playerKeys;
+    const teams = data.scope.teams;
+    if (playerKeys.length > 0) {
+      await sql`
+        DELETE FROM ncaaf_player_game_stats
+        WHERE NOT (player_key = ANY(${playerKeys}))
+      `;
+    }
+    if (teams.length > 0) {
+      await sql`
+        DELETE FROM ncaaf_team_analytics
+        WHERE NOT (team = ANY(${teams}))
+      `;
+      await sql`
+        DELETE FROM ncaaf_games
+        WHERE NOT (home_team = ANY(${teams}) OR away_team = ANY(${teams}))
+      `;
+    }
+  }
 
   if (props.length > 0) {
     await sql`
@@ -838,13 +892,80 @@ export async function syncNcaafData(
   input: {
     teamFilter?: string;
     season?: number;
+    slateDate?: string;
+    timeSlot?: string;
+    recentWindow?: 3 | 5 | 10;
     freezeOdds?: boolean;
     freezeCfbd?: boolean;
     freezeEspn?: boolean;
   } = {},
   dependencies: SyncDependencies = {}
 ): Promise<NcaafSyncSummary> {
-  const data = await collectNcaafDatasets(input, dependencies.fetchImpl);
+  let modelScope: NcaafModelScope | undefined;
+  if (sql && !input.freezeCfbd) {
+    const slateDate = input.slateDate ?? new Date().toISOString().slice(0, 10);
+    const hourStart = input.timeSlot === 'EARLY'
+      ? 12
+      : input.timeSlot === 'AFTERNOON'
+        ? 14
+        : input.timeSlot === 'LATE'
+          ? 19
+          : null;
+    const hourEnd = input.timeSlot === 'EARLY'
+      ? 14
+      : input.timeSlot === 'AFTERNOON'
+        ? 19
+        : input.timeSlot === 'LATE'
+          ? 24
+          : null;
+    const scopeRows = await sql`
+      SELECT DISTINCT
+        stat.team,
+        stat.player_key
+      FROM app_props prop
+      JOIN ncaaf_player_stats stat
+        ON stat.player_key = regexp_replace(
+          regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
+          '[^a-z0-9]',
+          '',
+          'g'
+        )
+      WHERE prop.league = 'NCAA'
+        AND prop."gameTime" IS NOT NULL
+        AND (prop."gameTime" AT TIME ZONE 'America/New_York')::date = ${slateDate}::date
+        AND (
+          ${hourStart}::integer IS NULL
+          OR EXTRACT(HOUR FROM prop."gameTime" AT TIME ZONE 'America/New_York')
+            >= ${hourStart}
+        )
+        AND (
+          ${hourEnd}::integer IS NULL
+          OR EXTRACT(HOUR FROM prop."gameTime" AT TIME ZONE 'America/New_York')
+            < ${hourEnd}
+        )
+        AND stat.team IS NOT NULL
+    `;
+    const scopeTeams = [...new Set(scopeRows
+      .filter((row) =>
+        !input.teamFilter
+        || parseTeamFilter(input.teamFilter).some((filter) =>
+          normalize_player_key(String(row.team)).includes(filter)
+        )
+      )
+      .map((row) => String(row.team)))];
+    modelScope = {
+      teams: scopeTeams,
+      playerKeys: [...new Set(scopeRows
+        .filter((row) => scopeTeams.includes(String(row.team)))
+        .map((row) => String(row.player_key)))],
+      slateDate,
+      recentWindow: input.recentWindow ?? 5,
+    };
+  }
+  const data = await collectNcaafDatasets(
+    { ...input, modelScope },
+    dependencies.fetchImpl
+  );
   if (dependencies.persist !== false) {
     await (dependencies.persist ?? persistNcaafDatasets)(data);
   }

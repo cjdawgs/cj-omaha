@@ -73,6 +73,7 @@ test('sync collects and persists normalized joined datasets', async () => {
     }
     if (
       url.includes('/games?')
+      || url.includes('/games/players?')
       || url.includes('/stats/season/advanced')
       || url.includes('/calendar?')
     ) {

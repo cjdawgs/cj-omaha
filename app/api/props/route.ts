@@ -14,7 +14,50 @@ export async function GET() {
     await ensureAppPropsTable();
 
     const props = await sql`
-      WITH stat_percentiles AS MATERIALIZED (
+      WITH season_stat_inputs AS MATERIALIZED (
+        SELECT
+          player_key,
+          season,
+          category,
+          stat_type,
+          stat_value
+        FROM ncaaf_player_stats
+      ),
+      ranked_game_stats AS MATERIALIZED (
+        SELECT
+          game_stat.player_key,
+          game_stat.season,
+          game_stat.category,
+          game_stat.stat_type,
+          game_stat.stat_value,
+          ROW_NUMBER() OVER (
+            PARTITION BY game_stat.player_key, game_stat.category, game_stat.stat_type
+            ORDER BY COALESCE(game_stat.game_date, game.start_date::date) DESC, game_stat.week DESC
+          ) AS game_rank
+        FROM ncaaf_player_game_stats game_stat
+        LEFT JOIN ncaaf_games game ON game.game_id = game_stat.game_id
+        WHERE game_stat.category IN ('passing', 'rushing', 'receiving')
+      ),
+      recent_stat_inputs AS MATERIALIZED (
+        SELECT player_key, season, 'recent3'::text AS category,
+          (category || ':' || stat_type) AS stat_type,
+          AVG(stat_value) FILTER (WHERE game_rank <= 3) AS stat_value
+        FROM ranked_game_stats
+        GROUP BY player_key, season, ranked_game_stats.category, ranked_game_stats.stat_type
+        UNION ALL
+        SELECT player_key, season, 'recent5'::text AS category,
+          (category || ':' || stat_type) AS stat_type,
+          AVG(stat_value) FILTER (WHERE game_rank <= 5) AS stat_value
+        FROM ranked_game_stats
+        GROUP BY player_key, season, ranked_game_stats.category, ranked_game_stats.stat_type
+        UNION ALL
+        SELECT player_key, season, 'recent10'::text AS category,
+          (category || ':' || stat_type) AS stat_type,
+          AVG(stat_value) FILTER (WHERE game_rank <= 10) AS stat_value
+        FROM ranked_game_stats
+        GROUP BY player_key, season, ranked_game_stats.category, ranked_game_stats.stat_type
+      ),
+      stat_percentiles AS MATERIALIZED (
         SELECT
           source_stat.*,
           ROUND(
@@ -23,7 +66,11 @@ export async function GET() {
               ORDER BY source_stat.stat_value
             )::numeric * 100
           )::int AS percentile
-        FROM ncaaf_player_stats source_stat
+        FROM (
+          SELECT * FROM season_stat_inputs
+          UNION ALL
+          SELECT * FROM recent_stat_inputs
+        ) source_stat
       ),
       season_profiles AS MATERIALIZED (
         SELECT
@@ -51,13 +98,35 @@ export async function GET() {
             'g'
           ) AS normalized_player_key
         FROM app_props prop
+      ),
+      player_team_lookup AS MATERIALIZED (
+        SELECT player_key, MAX(team) AS team
+        FROM ncaaf_player_stats
+        WHERE team IS NOT NULL
+        GROUP BY player_key
+      ),
+      team_percentiles AS MATERIALIZED (
+        SELECT
+          team,
+          season,
+          category,
+          stat_type,
+          stat_value,
+          ROUND(PERCENT_RANK() OVER (
+            PARTITION BY season, category, stat_type
+            ORDER BY stat_value
+          )::numeric * 100)::int AS percentile
+        FROM ncaaf_team_analytics
       )
       SELECT
         prop.*,
         COALESCE(stats.season_stats, '[]'::jsonb) AS "seasonStats",
         injury.status AS "injuryStatus",
         injury.comment AS "injuryComment",
-        injury.updated_date AS "injuryUpdatedDate"
+        injury.updated_date AS "injuryUpdatedDate",
+        context.game_context AS "gameContext",
+        context.opponent_analytics AS "opponentAnalytics",
+        context.team_analytics AS "teamAnalytics"
       FROM normalized_props prop
       LEFT JOIN season_profiles stats
         ON stats.player_key = prop.normalized_player_key
@@ -68,6 +137,67 @@ export async function GET() {
         ORDER BY current_injury.updated_date DESC NULLS LAST
         LIMIT 1
       ) injury ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT
+          jsonb_build_object(
+            'opponent', CASE
+              WHEN game.home_team = player_team.team THEN game.away_team
+              ELSE game.home_team
+            END,
+            'team', player_team.team,
+            'venue', game.venue,
+            'indoor', game.indoor,
+            'neutralSite', game.neutral_site,
+            'conferenceGame', game.conference_game,
+            'restDays', (
+              SELECT DATE_PART(
+                'day',
+                game.start_date - MAX(previous_game.start_date)
+              )::int
+              FROM ncaaf_games previous_game
+              WHERE previous_game.start_date < game.start_date
+                AND (
+                  previous_game.home_team = player_team.team
+                  OR previous_game.away_team = player_team.team
+                )
+            )
+          ) AS game_context,
+          (
+            SELECT jsonb_agg(jsonb_build_object(
+              'stat_type', opponent_metric.stat_type,
+              'stat_value', opponent_metric.stat_value,
+              'percentile', opponent_metric.percentile
+            ) ORDER BY opponent_metric.stat_type)
+            FROM team_percentiles opponent_metric
+            WHERE opponent_metric.team = CASE
+              WHEN game.home_team = player_team.team THEN game.away_team
+              ELSE game.home_team
+            END
+              AND opponent_metric.category = 'defense'
+          ) AS opponent_analytics,
+          (
+            SELECT jsonb_agg(jsonb_build_object(
+              'stat_type', own_metric.stat_type,
+              'stat_value', own_metric.stat_value,
+              'percentile', own_metric.percentile
+            ) ORDER BY own_metric.stat_type)
+            FROM team_percentiles own_metric
+            WHERE own_metric.team = player_team.team
+              AND own_metric.category = 'pace'
+          ) AS team_analytics
+        FROM player_team_lookup player_team
+        JOIN ncaaf_games game ON (
+          game.home_team = player_team.team OR game.away_team = player_team.team
+        )
+          AND (
+            ("gameTime" IS NOT NULL AND game.start_date::date = prop."gameTime"::date)
+            OR
+            ("gameTime" IS NULL AND game.start_date >= CURRENT_DATE)
+          )
+        WHERE player_team.player_key = prop.normalized_player_key
+        ORDER BY ABS(EXTRACT(EPOCH FROM (game.start_date - prop."gameTime")))
+        LIMIT 1
+      ) context ON TRUE
       ORDER BY prop.id DESC
     `;
     return NextResponse.json(props);
