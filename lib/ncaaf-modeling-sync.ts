@@ -27,7 +27,7 @@ interface ScopedProp {
   player_name: string;
   team: string | null;
   market: string;
-  commence_time: string;
+  commence_time: string | Date;
   home_team: string;
   away_team: string;
   odds_line: number | null;
@@ -77,10 +77,11 @@ export const isHighWind = (windMph: number | null) =>
 
 export const kickoffWeather = (
   hourly: Record<string, unknown[]>,
-  kickoffIso: string
+  kickoffIso: string | Date
 ) => {
   const times = hourly.time as string[] | undefined;
-  const target = `${kickoffIso.slice(0, 13)}:00`;
+  const kickoff = kickoffIso instanceof Date ? kickoffIso.toISOString() : String(kickoffIso);
+  const target = `${kickoff.slice(0, 13)}:00`;
   const index = times?.findIndex((time) => time >= target) ?? -1;
   if (index < 0) return null;
   return {
