@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
-  Trophy, Sliders, PlusCircle, BarChart3, CheckCircle2, Calendar, Clock
+  Trophy, Sliders, PlusCircle, BarChart3, CheckCircle2, Calendar, Clock, CircleHelp
 } from 'lucide-react';
 import { getDateInTimeZone, getTodayDateString, getTimeSlotFromDate, TimeSlot } from '@/lib/slates';
 import {
@@ -559,11 +559,14 @@ export default function Home() {
           </div>
 
           <nav className="flex items-center space-x-1">
-            <button onClick={() => setActiveTab('dashboard')} className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-sm font-medium ${activeTab === 'dashboard' ? 'bg-slate-800 text-emerald-400 border border-slate-700' : 'text-slate-400'}`}>
+            <button title="Open the ranked slate dashboard and its sync controls." onClick={() => setActiveTab('dashboard')} className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-sm font-medium ${activeTab === 'dashboard' ? 'bg-slate-800 text-emerald-400 border border-slate-700' : 'text-slate-400'}`}>
               <BarChart3 className="w-4 h-4" /> <span>Dashboard</span>
             </button>
-            <button onClick={() => setActiveTab('admin')} className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-sm font-medium ${activeTab === 'admin' ? 'bg-slate-800 text-emerald-400 border border-slate-700' : 'text-slate-400'}`}>
+            <button title="Open model weights, clipboard import, and manual prop entry." onClick={() => setActiveTab('admin')} className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-sm font-medium ${activeTab === 'admin' ? 'bg-slate-800 text-emerald-400 border border-slate-700' : 'text-slate-400'}`}>
               <Sliders className="w-4 h-4" /> <span>Model Admin</span>
+            </button>
+            <button title="Open the complete guide to controls, data sources, scoring, credits, and freezes." onClick={() => setActiveTab('help')} className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-sm font-medium ${activeTab === 'help' ? 'bg-slate-800 text-emerald-400 border border-slate-700' : 'text-slate-400'}`}>
+              <CircleHelp className="w-4 h-4" /> <span>Help</span>
             </button>
           </nav>
         </div>
@@ -580,6 +583,7 @@ export default function Home() {
                   {['ALL', 'NFL', 'NCAA'].map((l) => (
                     <button
                       key={l}
+                      title={l === 'ALL' ? 'Show NFL and NCAA props for the selected date.' : `Show only ${l} props.`}
                       onClick={() => setLeagueFilter(l)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                         leagueFilter === l ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
@@ -595,6 +599,7 @@ export default function Home() {
                   <Calendar className="w-4 h-4 text-emerald-400" />
                   <input
                     type="date"
+                    title="Choose the Eastern-time slate date used by the table and sync."
                     value={selectedDate}
                     onChange={(e) => setSelectedDate(e.target.value)}
                     className="bg-transparent text-slate-200 focus:outline-none"
@@ -607,6 +612,7 @@ export default function Home() {
                   {(['ALL', 'EARLY', 'AFTERNOON', 'LATE'] as TimeSlot[]).map((slot) => (
                     <button
                       key={slot}
+                      title={slot === 'ALL' ? 'Include every kickoff time.' : `Filter to the ${slot.toLowerCase()} time window in Eastern time.`}
                       onClick={() => setTimeSlotFilter(slot)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                         timeSlotFilter === slot ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
@@ -624,6 +630,7 @@ export default function Home() {
                     <button
                       key={window}
                       type="button"
+                      title={`Use only the last ${window} completed games for player recent-form analytics.`}
                       onClick={() => setRecentWindow(window)}
                       className={`px-2.5 py-1.5 rounded-lg font-semibold ${
                         recentWindow === window
@@ -641,6 +648,7 @@ export default function Home() {
                   <span className="text-slate-400 font-semibold">Rank Top:</span>
                   <input
                     type="number"
+                    title="Choose how many ranked prop rows to display, from 1 through 999."
                     min={1}
                     max={999}
                     step={1}
@@ -657,6 +665,7 @@ export default function Home() {
                 {/* Auto-Load Slate Button */}
                 <button
                   disabled={isLoadingSlate}
+                  title={freezeOdds ? 'Odds is frozen. Unfreeze Odds API before loading current props.' : 'Fetch current player props from The Odds API and refresh the ranked table. This spends credits.'}
                   onClick={async () => {
                     if (freezeOdds) {
                       setSlateStatus('Odds API pull is frozen. Unfreeze it in the NCAAF Data Sync panel to refresh.');
@@ -697,6 +706,7 @@ export default function Home() {
                       {' '}last {feedCredits?.credits_spent ?? '—'} credits / call {feedCredits?.last_request_credits ?? '—'}
                       <button
                         type="button"
+                        title={freezeOdds ? 'Allow future Odds API requests. This does not immediately pull data.' : 'Block future Odds API requests and protect remaining credits.'}
                         onClick={() => setFreezeOdds((value) => !value)}
                         className={`ml-1 px-2 py-1 rounded font-bold ${freezeOdds ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
                       >
@@ -708,6 +718,7 @@ export default function Home() {
                       {ncaafSummary?.provider_usage.cfbd.requests ?? 0} req · {ncaafSummary?.provider_usage.cfbd.records ?? 0} rows
                       <button
                         type="button"
+                        title={freezeCfbd ? 'Allow CFBD season, usage, matchup, and game-log requests.' : 'Block future CFBD requests while preserving existing data.'}
                         onClick={() => setFreezeCfbd((value) => !value)}
                         className={`ml-1 px-2 py-1 rounded font-bold ${freezeCfbd ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
                       >
@@ -719,6 +730,7 @@ export default function Home() {
                       {ncaafSummary?.provider_usage.espn.requests ?? 0} req · {ncaafSummary?.provider_usage.espn.records ?? 0} rows
                       <button
                         type="button"
+                        title={freezeEspn ? 'Allow future ESPN injury-feed requests.' : 'Block future ESPN injury requests while preserving existing data.'}
                         onClick={() => setFreezeEspn((value) => !value)}
                         className={`ml-1 px-2 py-1 rounded font-bold ${freezeEspn ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
                       >
@@ -730,6 +742,7 @@ export default function Home() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   <input
+                    title="Optional comma-separated teams. Restricts syncs to matching games and reduces work and credits."
                     value={ncaafTeamFilter}
                     onChange={(event) => setNcaafTeamFilter(event.target.value)}
                     placeholder="Teams: Liberty, Utah"
@@ -738,6 +751,7 @@ export default function Home() {
                   />
                   <button
                     type="button"
+                    title="Sync props, season stats, and injuries while respecting all Freeze settings and the selected team/date/form scope."
                     disabled={isSyncingNcaaf}
                     onClick={syncNcaafData}
                     className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px]"
@@ -746,42 +760,46 @@ export default function Home() {
                   </button>
                   <button
                     type="button"
+                    title="Fast refresh for props/injuries plus CFBD lines, implied totals, venue data, and Open-Meteo kickoff weather. Respects freezes."
                     disabled={isSyncingModeling}
                     onClick={() => void syncModelingData(false)}
                     className="bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px]"
-                    title="Refresh props, injuries, game lines, and kickoff weather"
                   >
                     {isSyncingModeling ? 'Syncing modeling…' : 'Quick Sync'}
                   </button>
                   <button
                     type="button"
+                    title="Rebuild advanced CFBD team/player modeling and SportsDataverse EPA/WPA/QBR. No Odds API request is made by this modeling layer."
                     disabled={isSyncingModeling}
                     onClick={() => void syncModelingData(true)}
                     className="bg-violet-500 hover:bg-violet-400 disabled:opacity-60 text-white font-bold px-3 py-1.5 rounded-lg text-[11px]"
-                    title="Rebuild CFBD advanced stats and SportsDataverse EPA metrics"
                   >
                     Full Modeling Sync
                   </button>
                   <a
                     href="/api/ncaaf/export"
+                    title="Download the enriched player-prop, injury, and season-stat table as CSV."
                     className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
                   >
                     Download CSV
                   </a>
                   <a
                     href="/api/ncaaf/modeling.csv"
+                    title="Download the complete provenance-prefixed modeling feature matrix as CSV."
                     className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
                   >
                     Download Modeling CSV
                   </a>
                   <a
                     href="/api/ncaaf/data-dictionary.csv"
+                    title="Download definitions, source endpoints, categories, descriptions, and units for every modeling column."
                     className="text-slate-400 hover:text-slate-200 text-[11px] underline"
                   >
                     Data dictionary CSV
                   </a>
                   <button
                     type="button"
+                    title="Show or hide the in-app source registry, endpoint lineage, categories, descriptions, and units."
                     onClick={() => setShowDataLegend((value) => !value)}
                     className="text-sky-300 hover:text-sky-200 text-[11px] font-semibold"
                   >
@@ -832,6 +850,7 @@ export default function Home() {
               {/* Player Search Bar */}
               <input
                 type="text"
+                title="Filter displayed ranked rows by player or team without reloading provider data."
                 placeholder="Search player or team..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -1027,6 +1046,7 @@ export default function Home() {
               </div>
 
               <textarea
+                title="Paste tab-, pipe-, or comma-separated prop rows. Use a header row for the most reliable mapping."
                 value={clipboardText}
                 onChange={(e) => {
                   setClipboardText(e.target.value);
@@ -1050,6 +1070,7 @@ export default function Home() {
               <div className="flex flex-wrap gap-3">
                 <button
                   type="button"
+                  title="Read plain text from the browser clipboard. Browser permission may be required."
                   onClick={readClipboard}
                   className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-4 py-2.5 rounded-lg text-xs border border-slate-700"
                 >
@@ -1057,6 +1078,7 @@ export default function Home() {
                 </button>
                 <button
                   type="button"
+                  title="Parse the first valid pasted row into the manual prop form for review."
                   onClick={loadImportedProp}
                   className="bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold px-4 py-2.5 rounded-lg text-xs"
                 >
@@ -1064,6 +1086,7 @@ export default function Home() {
                 </button>
                 <button
                   type="button"
+                  title="Parse and save every valid pasted row to Neon."
                   onClick={importAllProps}
                   className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-4 py-2.5 rounded-lg text-xs"
                 >
@@ -1114,6 +1137,7 @@ export default function Home() {
                     <label className="block text-slate-400 font-semibold mb-1">Player Name</label>
                     <input
                       type="text"
+                      title="Player name used for joins and ranking."
                       required
                       placeholder="e.g. Caleb Williams"
                       value={formData.player}
@@ -1125,6 +1149,7 @@ export default function Home() {
                     <label className="block text-slate-400 font-semibold mb-1">Team</label>
                     <input
                       type="text"
+                      title="Player team code or team name."
                       required
                       placeholder="e.g. USC"
                       value={formData.team}
@@ -1138,6 +1163,7 @@ export default function Home() {
                   <div>
                     <label className="block text-slate-400 font-semibold mb-1">League</label>
                     <select
+                      title="Choose NFL or NCAA for the manually entered prop."
                       value={formData.league}
                       onChange={(e) => setFormData({ ...formData, league: e.target.value })}
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-100 focus:outline-none focus:border-emerald-500"
@@ -1150,6 +1176,7 @@ export default function Home() {
                     <label className="block text-slate-400 font-semibold mb-1">Kickoff Time (EDT)</label>
                     <input
                       type="datetime-local"
+                      title="Enter the game's kickoff date and Eastern-time value."
                       value={formData.gameTime}
                       onChange={(e) => setFormData({ ...formData, gameTime: e.target.value })}
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-100 focus:outline-none focus:border-emerald-500"
@@ -1162,6 +1189,7 @@ export default function Home() {
                     <label className="block text-slate-400 font-semibold mb-1">Prop Type</label>
                     <input
                       type="text"
+                      title="Prop market, such as Passing Yds, Rushing Yds, or Receptions."
                       required
                       placeholder="e.g. Passing Yds"
                       value={formData.propType}
@@ -1173,6 +1201,7 @@ export default function Home() {
                     <label className="block text-slate-400 font-semibold mb-1">Sportsbook Line</label>
                     <input
                       type="number"
+                      title="Exact sportsbook threshold for this prop."
                       step="0.5"
                       required
                       placeholder="e.g. 285.5"
@@ -1185,12 +1214,133 @@ export default function Home() {
 
                 <button
                   type="submit"
+                  title="Validate and save this manual prop to Neon, then refresh the dashboard."
                   className="w-full mt-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-lg transition-all"
                 >
                   Save & Add Prop
                 </button>
               </form>
             </div>
+          </div>
+        )}
+
+        {activeTab === 'help' && (
+          <div className="max-w-6xl mx-auto space-y-6">
+            <section className="bg-slate-900 border border-sky-500/20 rounded-xl p-6">
+              <div className="flex items-center gap-3">
+                <CircleHelp className="w-6 h-6 text-sky-400" />
+                <div>
+                  <h1 className="text-2xl font-bold text-white">CJ OMAHA Help & Workflow Guide</h1>
+                  <p className="text-sm text-slate-400 mt-1">
+                    Hover over any dashboard control for a short explanation. This guide covers purpose,
+                    cost, data sources, and recommended use for every action.
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section className="bg-slate-900 border border-slate-800 rounded-xl p-6">
+              <h2 className="text-lg font-bold text-white mb-4">Recommended Slate Workflow</h2>
+              <ol className="list-decimal list-inside space-y-2 text-sm text-slate-300">
+                <li>Select NCAA, the slate date, and the desired kickoff window.</li>
+                <li>Choose Last 3, Last 5, or Last 10. Last 5 is the recommended balance of speed and coverage.</li>
+                <li>Enter team names when you want to limit requests to a small slate.</li>
+                <li>Keep Odds API frozen while building or validating CFBD, weather, ESPN, and modeling data.</li>
+                <li>Use Quick Sync for lines, injuries, venue, implied totals, and kickoff weather.</li>
+                <li>Use Full Modeling Sync when the entire advanced analytics dataset needs rebuilding.</li>
+                <li>Review rank tooltips, Evidence, Model 3.2, Data Source, and the Data Sources & Column Legend.</li>
+                <li>Download Modeling CSV plus Data Dictionary CSV for external analysis.</li>
+              </ol>
+            </section>
+
+            <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                {
+                  title: 'Auto-Load Current Props',
+                  body: 'Fetches current player props for the selected league/date from The Odds API, then refreshes the ranked table. It spends Odds credits and is blocked while Odds is frozen.',
+                  source: 'The Odds API',
+                },
+                {
+                  title: 'Sync NCAAF Data',
+                  body: 'Runs the standard Odds, CFBD season/game-log, and ESPN injury pipeline. Each provider is independently skipped when its Freeze button is active.',
+                  source: 'Odds + CFBD + ESPN',
+                },
+                {
+                  title: 'Quick Sync',
+                  body: 'Runs a light pre-kickoff update for provider data, CFBD game lines, venue context, implied totals, and Open-Meteo weather. It does not rebuild SDV EPA or all advanced matchup tables.',
+                  source: 'Odds/ESPN/CFBD + Open-Meteo',
+                },
+                {
+                  title: 'Full Modeling Sync',
+                  body: 'Rebuilds advanced CFBD team metrics, usage, recent form, hit rates, returning production, and SportsDataverse EPA/WPA/QBR. The modeling endpoint makes zero Odds requests.',
+                  source: 'CFBD + SportsDataverse + Open-Meteo',
+                },
+                {
+                  title: 'Freeze / Unfreeze',
+                  body: 'Freeze prevents future requests to that provider and preserves existing Neon data. Odds starts frozen and all selections persist across browser refreshes. Clicking Unfreeze only enables requests; it does not pull immediately.',
+                  source: 'Odds, CFBD, ESPN',
+                },
+                {
+                  title: 'Form: Last 3 / 5 / 10',
+                  body: 'Controls the completed-game window used for rolling form. Last 5 is the default balance. Last 3 is fastest; Last 10 is most data-intensive and requires players to have ten completed games.',
+                  source: 'CFBD game logs + CALC',
+                },
+                {
+                  title: 'Download CSV',
+                  body: 'Exports the standard enriched player prop, season-stat, and injury records currently stored in Neon.',
+                  source: 'ODDS + CFBD + ESPN',
+                },
+                {
+                  title: 'Download Modeling CSV',
+                  body: 'Exports the complete feature matrix using exact source-prefixed names: odds_*, cfbd_*, espn_*, sdv_*, wx_*, and calc_*. This is the best file for model training or notebooks.',
+                  source: 'Unified feature view',
+                },
+                {
+                  title: 'Data Sources & Column Legend',
+                  body: 'Shows the centralized registry of field definitions, source system, exact endpoint, category, description, and units. The companion Data Dictionary CSV is the portable version.',
+                  source: 'DATA_DICTIONARY',
+                },
+                {
+                  title: 'Rank and Model 3.2',
+                  body: 'Rows are sorted by the weighted Model 3.2 evidence/readiness score. Hover rank for each input value, weight, point contribution, missing fields, CFBD evidence, opponent, venue, and rest. It is not a guaranteed hit probability.',
+                  source: 'Engineered Feature',
+                },
+                {
+                  title: 'Direction / Win Condition',
+                  body: 'Over means the player must finish above the exact line; Under means the player must finish below it. Market price is shown in American odds.',
+                  source: 'The Odds API',
+                },
+                {
+                  title: 'Search, date, slot, league, and Rank Top',
+                  body: 'These are display filters only. They narrow or limit the dashboard without spending provider credits. Rank Top accepts 1–999.',
+                  source: 'Local UI filters',
+                },
+              ].map((item) => (
+                <article key={item.title} className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+                  <div className="text-[10px] uppercase tracking-wider font-bold text-sky-300">{item.source}</div>
+                  <h3 className="mt-1 font-bold text-white">{item.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-400">{item.body}</p>
+                </article>
+              ))}
+            </section>
+
+            <section className="bg-slate-900 border border-slate-800 rounded-xl p-6">
+              <h2 className="text-lg font-bold text-white">Provider and Cost Notes</h2>
+              <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+                <div className="bg-slate-950 rounded-lg p-4">
+                  <div className="font-bold text-amber-300">The Odds API</div>
+                  <p className="mt-2 text-slate-400">Monthly credits are consumed per event-market-region request. Freeze it while testing or when only CFBD/ESPN/weather is needed.</p>
+                </div>
+                <div className="bg-slate-950 rounded-lg p-4">
+                  <div className="font-bold text-sky-300">CFBD</div>
+                  <p className="mt-2 text-slate-400">Provides season stats, recent games, usage, ratings, team analytics, games, lines, and venues. Requests are scoped to selected slate teams.</p>
+                </div>
+                <div className="bg-slate-950 rounded-lg p-4">
+                  <div className="font-bold text-emerald-300">ESPN / Open-Meteo / SportsDataverse</div>
+                  <p className="mt-2 text-slate-400">Zero new API keys. ESPN supplies injuries, Open-Meteo supplies kickoff weather, and SportsDataverse supplies EPA/WPA/QBR.</p>
+                </div>
+              </div>
+            </section>
           </div>
         )}
       </main>
