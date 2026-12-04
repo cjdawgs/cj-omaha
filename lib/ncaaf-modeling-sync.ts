@@ -492,24 +492,77 @@ async function syncSportsDataverse(
   try {
     const { asyncBufferFromUrl, parquetReadObjects } = await import('hyparquet');
     const { compressors } = await import('hyparquet-compressors');
-    const url = `${SDV_BASE_URL}/cfb/player_box/parquet/player_box_${season}.parquet`;
-    const file = await asyncBufferFromUrl({ url });
-    const rows = await parquetReadObjects({ file, compressors });
+    const assets = [
+      `cfb/adv_player_usage/parquet/adv_player_usage_${season}.parquet`,
+      `cfb/adv_passing/parquet/adv_passing_${season}.parquet`,
+      `cfb/adv_rushing/parquet/adv_rushing_${season}.parquet`,
+    ];
+    const datasets = await Promise.all(assets.map(async (asset) => {
+      const file = await asyncBufferFromUrl({ url: `${SDV_BASE_URL}/${asset}` });
+      return await parquetReadObjects({ file, compressors });
+    }));
+    const aggregates = new Map<string, {
+      epaTotal: number;
+      opportunities: number;
+      wpa: number;
+      qbr: number[];
+    }>();
+    for (const row of datasets[0] as Array<Record<string, unknown>>) {
+      const mapped = mapSportsDataverseRow({
+        player_name: row.player_name,
+        epa_per_play: row.epa_per_opportunity,
+        total_epa: row.epa,
+      });
+      if (!playerKeys.has(mapped.player_key)) continue;
+      const current = aggregates.get(mapped.player_key) ?? {
+        epaTotal: 0,
+        opportunities: 0,
+        wpa: 0,
+        qbr: [],
+      };
+      current.epaTotal += mapped.sdv_total_epa ?? 0;
+      current.opportunities += numberValue(row.opportunities) ?? 1;
+      aggregates.set(mapped.player_key, current);
+    }
+    for (const [datasetIndex, nameField] of [[1, 'passer_player_name'], [2, 'rusher_player_name']] as const) {
+      for (const row of datasets[datasetIndex] as Array<Record<string, unknown>>) {
+        const playerKey = normalize_player_key(String(row[nameField] ?? ''));
+        if (!playerKeys.has(playerKey)) continue;
+        const current = aggregates.get(playerKey) ?? {
+          epaTotal: 0,
+          opportunities: 0,
+          wpa: 0,
+          qbr: [],
+        };
+        current.epaTotal += numberValue(row.EPA) ?? 0;
+        current.opportunities += datasetIndex === 1
+          ? numberValue(row.Att) ?? 0
+          : numberValue(row.Car) ?? 0;
+        current.wpa += numberValue(row.WPA) ?? 0;
+        const qbr = numberValue(row.qbr_epa);
+        if (qbr !== null) current.qbr.push(qbr);
+        aggregates.set(playerKey, current);
+      }
+    }
     if (!sql) return 0;
     let updated = 0;
-    for (const row of rows as Array<Record<string, unknown>>) {
-      const mapped = mapSportsDataverseRow(row);
-      if (!playerKeys.has(mapped.player_key)) continue;
+    for (const [playerKey, values] of aggregates) {
       await sql`
         UPDATE ncaaf_player_modeling_stats
         SET
-          sdv_epa_per_play = ${mapped.sdv_epa_per_play},
-          sdv_total_epa = ${mapped.sdv_total_epa},
-          sdv_wpa = ${mapped.sdv_wpa},
-          sdv_qbr = ${mapped.sdv_qbr},
+          sdv_epa_per_play = ${
+            values.opportunities > 0 ? values.epaTotal / values.opportunities : null
+          },
+          sdv_total_epa = ${values.epaTotal},
+          sdv_wpa = ${values.wpa},
+          sdv_qbr = ${
+            values.qbr.length > 0
+              ? values.qbr.reduce((sum, value) => sum + value, 0) / values.qbr.length
+              : null
+          },
           meta_sdv_source = 'SportsDataverse',
           meta_synced_at = CURRENT_TIMESTAMP
-        WHERE player_key = ${mapped.player_key}
+        WHERE player_key = ${playerKey}
           AND season = ${season}
       `;
       updated += 1;

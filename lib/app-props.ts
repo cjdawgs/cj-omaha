@@ -380,13 +380,35 @@ export async function ensureAppPropsTable() {
      AND player_model.prop_market = props.market
     LEFT JOIN ncaaf_game_environment environment
       ON environment.odds_game_id = props.game_id
+    LEFT JOIN LATERAL (
+      SELECT MAX(stat.team) AS team
+      FROM ncaaf_player_stats stat
+      WHERE stat.player_key = props.player_key
+        AND stat.team IS NOT NULL
+    ) player_team ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT regexp_replace(
+        lower(
+          CASE
+            WHEN regexp_replace(lower(environment.home_team_key), '[^a-z0-9]', '', 'g')
+              LIKE '%' || regexp_replace(lower(player_team.team), '[^a-z0-9]', '', 'g') || '%'
+              OR regexp_replace(lower(player_team.team), '[^a-z0-9]', '', 'g')
+              LIKE '%' || regexp_replace(lower(environment.home_team_key), '[^a-z0-9]', '', 'g') || '%'
+            THEN environment.away_team_key
+            ELSE environment.home_team_key
+          END
+        ),
+        '[^a-z0-9]',
+        '',
+        'g'
+      ) AS team_key
+    ) opponent_context ON TRUE
     LEFT JOIN ncaaf_team_matchup_metrics opponent
-      ON opponent.team_key = CASE
-        WHEN environment.home_team_key IS NOT NULL
-          AND lower(environment.home_team_key) = lower(split_part(props.matchup, ' at ', 1))
-        THEN environment.away_team_key
-        ELSE environment.home_team_key
-      END
+      ON (
+        opponent.team_key = opponent_context.team_key
+        OR opponent.team_key LIKE '%' || opponent_context.team_key || '%'
+        OR opponent_context.team_key LIKE '%' || opponent.team_key || '%'
+      )
      AND opponent.season = EXTRACT(YEAR FROM props.commence_time)::integer
   `;
 
