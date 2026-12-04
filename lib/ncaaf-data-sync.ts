@@ -164,10 +164,11 @@ function matchesTeamFilter(event: OddsEvent, filters: string[]): boolean {
 async function fetchJson(
   fetchImpl: typeof fetch,
   url: string,
-  init?: RequestInit
+  init?: RequestInit,
+  timeoutMs = 20_000
 ): Promise<{ response: Response; data: unknown }> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 20_000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   const response = await fetchImpl(url, { ...init, signal: controller.signal })
     .finally(() => clearTimeout(timeout));
   if (!response.ok) {
@@ -275,12 +276,14 @@ async function collectCfbdStats(
       fetchJson(
         fetchImpl,
         `${CFBD_BASE_URL}/stats/player/season?year=${season}&seasonType=regular`,
-        { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } }
+        { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } },
+        60_000
       ),
       fetchJson(
         fetchImpl,
         `${CFBD_BASE_URL}/player/usage?year=${season}&excludeGarbageTime=false`,
-        { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } }
+        { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } },
+        60_000
       ).catch((error) => {
         warnings.push(`CFBD usage metrics unavailable: ${error instanceof Error ? error.message : String(error)}`);
         return null;
