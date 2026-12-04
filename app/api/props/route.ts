@@ -14,51 +14,57 @@ export async function GET() {
     await ensureAppPropsTable();
 
     const props = await sql`
+      WITH stat_percentiles AS MATERIALIZED (
+        SELECT
+          source_stat.*,
+          ROUND(
+            PERCENT_RANK() OVER (
+              PARTITION BY source_stat.season, source_stat.category, source_stat.stat_type
+              ORDER BY source_stat.stat_value
+            )::numeric * 100
+          )::int AS percentile
+        FROM ncaaf_player_stats source_stat
+      ),
+      season_profiles AS MATERIALIZED (
+        SELECT
+          player_key,
+          jsonb_agg(
+            jsonb_build_object(
+              'category', category,
+              'stat_type', stat_type,
+              'stat_value', stat_value,
+              'percentile', percentile,
+              'season', season
+            )
+            ORDER BY category, stat_type
+          ) AS season_stats
+        FROM stat_percentiles
+        GROUP BY player_key
+      ),
+      normalized_props AS MATERIALIZED (
+        SELECT
+          prop.*,
+          regexp_replace(
+            regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
+            '[^a-z0-9]',
+            '',
+            'g'
+          ) AS normalized_player_key
+        FROM app_props prop
+      )
       SELECT
         prop.*,
         COALESCE(stats.season_stats, '[]'::jsonb) AS "seasonStats",
         injury.status AS "injuryStatus",
         injury.comment AS "injuryComment",
         injury.updated_date AS "injuryUpdatedDate"
-      FROM app_props prop
-      LEFT JOIN LATERAL (
-        SELECT jsonb_agg(
-          jsonb_build_object(
-            'category', stat.category,
-            'stat_type', stat.stat_type,
-            'stat_value', stat.stat_value,
-            'percentile', stat.percentile,
-            'season', stat.season
-          )
-          ORDER BY stat.category, stat.stat_type
-        ) AS season_stats
-        FROM (
-          SELECT
-            source_stat.*,
-            ROUND(
-              PERCENT_RANK() OVER (
-                PARTITION BY source_stat.season, source_stat.category, source_stat.stat_type
-                ORDER BY source_stat.stat_value
-              )::numeric * 100
-            )::int AS percentile
-          FROM ncaaf_player_stats source_stat
-        ) stat
-        WHERE stat.player_key = regexp_replace(
-          regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
-          '[^a-z0-9]',
-          '',
-          'g'
-        )
-      ) stats ON TRUE
+      FROM normalized_props prop
+      LEFT JOIN season_profiles stats
+        ON stats.player_key = prop.normalized_player_key
       LEFT JOIN LATERAL (
         SELECT status, comment, updated_date
         FROM ncaaf_injuries current_injury
-        WHERE current_injury.player_key = regexp_replace(
-          regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
-          '[^a-z0-9]',
-          '',
-          'g'
-        )
+        WHERE current_injury.player_key = prop.normalized_player_key
         ORDER BY current_injury.updated_date DESC NULLS LAST
         LIMIT 1
       ) injury ON TRUE
