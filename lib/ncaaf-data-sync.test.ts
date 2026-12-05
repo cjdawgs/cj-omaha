@@ -191,3 +191,61 @@ test('frozen providers make no upstream requests', async () => {
   assert.equal(data.summary.provider_usage.espn.frozen, true);
   assert.match(data.summary.warnings.join(' '), /Odds API pull is frozen/);
 });
+
+test('sync scopes Odds API events to the selected date and kickoff windows', async () => {
+  const previousOddsKey = process.env.ODDS_API_KEY;
+  process.env.ODDS_API_KEY = 'test-odds';
+  const requestedEventIds: string[] = [];
+
+  try {
+    const data = await collectNcaafDatasets(
+      {
+        slateDate: '2026-12-05',
+        timeSlots: ['EARLY', 'LATE'],
+        freezeCfbd: true,
+        freezeEspn: true,
+      },
+      async (input) => {
+        const url = String(input);
+        if (url.includes('/events?')) {
+          return Response.json([
+            {
+              id: 'early-event',
+              commence_time: '2026-12-05T16:00:00Z',
+              home_team: 'Liberty Flames',
+              away_team: 'Utah Utes',
+            },
+            {
+              id: 'afternoon-event',
+              commence_time: '2026-12-05T21:00:00Z',
+              home_team: 'Ohio Bobcats',
+              away_team: 'Miami RedHawks',
+            },
+            {
+              id: 'next-day-event',
+              commence_time: '2026-12-06T16:00:00Z',
+              home_team: 'Boise State Broncos',
+              away_team: 'UNLV Rebels',
+            },
+          ]);
+        }
+        const eventId = url.match(/events\/([^/]+)\/odds/)?.[1];
+        if (eventId) requestedEventIds.push(eventId);
+        return Response.json({
+          bookmakers: [],
+        }, {
+          headers: {
+            'x-requests-last': '1',
+            'x-requests-remaining': '99',
+          },
+        });
+      }
+    );
+
+    assert.deepEqual(requestedEventIds, ['early-event']);
+    assert.equal(data.summary.provider_usage.odds.requests, 2);
+  } finally {
+    if (previousOddsKey === undefined) delete process.env.ODDS_API_KEY;
+    else process.env.ODDS_API_KEY = previousOddsKey;
+  }
+});

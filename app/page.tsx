@@ -4,7 +4,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Trophy, Sliders, PlusCircle, BarChart3, CheckCircle2, Calendar, Clock, CircleHelp
 } from 'lucide-react';
-import { getDateInTimeZone, getTodayDateString, getTimeSlotFromDate, TimeSlot } from '@/lib/slates';
+import {
+  getDateInTimeZone,
+  getTodayDateString,
+  getTimeSlotFromDate,
+  toggleTimeSlotSelection,
+} from '@/lib/slates';
+import type { SpecificTimeSlot, TimeSlot } from '@/lib/slates';
 import {
   NCAA_MODEL_3_2_VERSION,
   NCAA_MODEL_3_2_WEIGHTS,
@@ -66,6 +72,9 @@ interface PropRecord {
 }
 
 interface FeedCredits {
+  league?: string;
+  slate_date?: string;
+  props_count?: number;
   credits_spent: number;
   credits_used: number | null;
   credits_remaining: number | null;
@@ -192,7 +201,7 @@ export default function Home() {
   // Slate Control States
   const [leagueFilter, setLeagueFilter] = useState('NCAA');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
-  const [timeSlotFilter, setTimeSlotFilter] = useState<TimeSlot>('ALL');
+  const [timeSlotFilters, setTimeSlotFilters] = useState<SpecificTimeSlot[]>([]);
   const [recentWindow, setRecentWindow] = useState<3 | 5 | 10>(5);
   const [topLimit, setTopLimit] = useState<number>(20);
   
@@ -206,14 +215,12 @@ export default function Home() {
   const [ncaafTeamFilter, setNcaafTeamFilter] = useState('');
   const [isSyncingNcaaf, setIsSyncingNcaaf] = useState(false);
   const [ncaafSummary, setNcaafSummary] = useState<NcaafSyncSummary | null>(null);
-  const [freezeOdds, setFreezeOdds] = useState(true);
-  const [freezeCfbd, setFreezeCfbd] = useState(false);
-  const [freezeEspn, setFreezeEspn] = useState(false);
-  const [freezeStateLoaded, setFreezeStateLoaded] = useState(false);
+  const [isDevTestMode, setIsDevTestMode] = useState(false);
+  const [testModeLoaded, setTestModeLoaded] = useState(false);
   const [dataDictionary, setDataDictionary] = useState<DataDictionaryEntry[]>([]);
   const [showDataLegend, setShowDataLegend] = useState(false);
   const [modelingSummary, setModelingSummary] = useState<ModelingSummary | null>(null);
-  const [isSyncingModeling, setIsSyncingModeling] = useState(false);
+  const [modelingSyncMode, setModelingSyncMode] = useState<'quick' | 'full' | null>(null);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -326,33 +333,35 @@ export default function Home() {
 
   useEffect(() => {
     try {
-      const stored = window.localStorage.getItem('cj-omaha-provider-freezes');
+      window.localStorage.removeItem('cj-omaha-provider-freezes');
+      window.sessionStorage.removeItem('cj-omaha-provider-freezes');
+      const stored = window.sessionStorage.getItem('cj-omaha-dev-test-mode');
       if (stored) {
         const parsed = JSON.parse(stored) as {
-          odds?: boolean;
-          cfbd?: boolean;
-          espn?: boolean;
+          enabled?: boolean;
+          expiresAt?: number;
         };
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setFreezeOdds(parsed.odds ?? true);
-        setFreezeCfbd(parsed.cfbd ?? false);
-        setFreezeEspn(parsed.espn ?? false);
+        if (!parsed.expiresAt || parsed.expiresAt > Date.now()) {
+          // eslint-disable-next-line react-hooks/set-state-in-effect
+          setIsDevTestMode(parsed.enabled ?? false);
+        } else {
+          window.sessionStorage.removeItem('cj-omaha-dev-test-mode');
+        }
       }
     } catch (error) {
-      console.error('Failed to restore provider freeze state:', error);
+      console.error('Failed to restore DEV/Test Mode:', error);
     } finally {
-      setFreezeStateLoaded(true);
+      setTestModeLoaded(true);
     }
   }, []);
 
   useEffect(() => {
-    if (!freezeStateLoaded) return;
-    window.localStorage.setItem('cj-omaha-provider-freezes', JSON.stringify({
-      odds: freezeOdds,
-      cfbd: freezeCfbd,
-      espn: freezeEspn,
+    if (!testModeLoaded) return;
+    window.sessionStorage.setItem('cj-omaha-dev-test-mode', JSON.stringify({
+      enabled: isDevTestMode,
+      expiresAt: Date.now() + 12 * 60 * 60 * 1000,
     }));
-  }, [freezeOdds, freezeCfbd, freezeEspn, freezeStateLoaded]);
+  }, [isDevTestMode, testModeLoaded]);
 
   useEffect(() => {
     void fetch('/api/ncaaf/data-dictionary')
@@ -370,6 +379,10 @@ export default function Home() {
   }, []);
 
   const syncNcaafData = async () => {
+    if (isDevTestMode) {
+      setSlateStatus('DEV / Test Mode is on. Paid data retrieval is disabled to protect credits.');
+      return;
+    }
     setIsSyncingNcaaf(true);
     try {
       const response = await fetch('/api/ncaaf/sync', {
@@ -378,11 +391,11 @@ export default function Home() {
         body: JSON.stringify({
           teamFilter: ncaafTeamFilter,
           slateDate: selectedDate,
-          timeSlot: timeSlotFilter,
+          timeSlots: timeSlotFilters,
           recentWindow,
-          freezeOdds,
-          freezeCfbd,
-          freezeEspn,
+          freezeOdds: isDevTestMode,
+          freezeCfbd: isDevTestMode,
+          freezeEspn: false,
         }),
       });
       const data = await response.json() as NcaafSyncSummary & { error?: string };
@@ -390,6 +403,8 @@ export default function Home() {
         throw new Error(data.error || 'NCAAF data sync failed');
       }
       setNcaafSummary(data);
+      await fetchProps();
+      await fetchFeedCredits();
     } catch (error) {
       setNcaafSummary({
         props_count: 0,
@@ -398,9 +413,9 @@ export default function Home() {
         credits_spent: 0,
         credits_remaining: feedCredits?.credits_remaining ?? null,
         provider_usage: {
-          odds: { requests: 0, records: 0, credits_spent: 0, frozen: freezeOdds },
-          cfbd: { requests: 0, records: 0, frozen: freezeCfbd },
-          espn: { requests: 0, records: 0, frozen: freezeEspn },
+          odds: { requests: 0, records: 0, credits_spent: 0, frozen: isDevTestMode },
+          cfbd: { requests: 0, records: 0, frozen: isDevTestMode },
+          espn: { requests: 0, records: 0, frozen: false },
         },
         warnings: [error instanceof Error ? error.message : 'NCAAF data sync failed'],
       });
@@ -410,7 +425,11 @@ export default function Home() {
   };
 
   const syncModelingData = async (full: boolean) => {
-    setIsSyncingModeling(true);
+    if (isDevTestMode) {
+      setSlateStatus('DEV / Test Mode is on. Paid data retrieval is disabled to protect credits.');
+      return;
+    }
+    setModelingSyncMode(full ? 'full' : 'quick');
     try {
       if (!full) {
         const providerResponse = await fetch('/api/ncaaf/sync', {
@@ -419,11 +438,11 @@ export default function Home() {
           body: JSON.stringify({
             teamFilter: ncaafTeamFilter,
             slateDate: selectedDate,
-            timeSlot: timeSlotFilter,
+            timeSlots: timeSlotFilters,
             recentWindow,
-            freezeOdds: freezeOdds,
+            freezeOdds: isDevTestMode,
             freezeCfbd: true,
-            freezeEspn: freezeEspn,
+            freezeEspn: false,
           }),
         });
         const providerData = await providerResponse.json() as NcaafSyncSummary & { error?: string };
@@ -431,6 +450,8 @@ export default function Home() {
           throw new Error(providerData.error || 'Props and injury quick sync failed');
         }
         setNcaafSummary(providerData);
+        await fetchProps();
+        await fetchFeedCredits();
       }
       const response = await fetch('/api/ncaaf/modeling', {
         method: 'POST',
@@ -455,7 +476,7 @@ export default function Home() {
         warnings: [error instanceof Error ? error.message : 'Modeling sync failed'],
       });
     } finally {
-      setIsSyncingModeling(false);
+      setModelingSyncMode(null);
     }
   };
 
@@ -521,9 +542,9 @@ export default function Home() {
       }
 
       // 3. Time Slot Filter Validation (Early, Afternoon, Late)
-      if (timeSlotFilter !== 'ALL' && p.gameTime) {
+      if (timeSlotFilters.length > 0 && p.gameTime) {
         const slot = getTimeSlotFromDate(new Date(p.gameTime));
-        if (slot !== timeSlotFilter) return false;
+        if (slot === 'ALL' || !timeSlotFilters.includes(slot)) return false;
       }
 
       // 4. Search Query Filter
@@ -533,12 +554,15 @@ export default function Home() {
       }
       return true;
     }).sort((a, b) => b.modelScore - a.modelScore);
-  }, [evaluatedProps, leagueFilter, selectedDate, timeSlotFilter, searchQuery]);
+  }, [evaluatedProps, leagueFilter, selectedDate, timeSlotFilters, searchQuery]);
 
   const filteredProps = useMemo(
     () => rankedProps.slice(0, topLimit),
     [rankedProps, topLimit]
   );
+
+  const lastLoadedSlateDate = feedCredits?.slate_date?.slice(0, 10);
+  const selectedSlateHasNoRows = filteredProps.length === 0 && !searchQuery.trim();
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased flex flex-col">
@@ -604,23 +628,41 @@ export default function Home() {
                     onChange={(e) => setSelectedDate(e.target.value)}
                     className="bg-transparent text-slate-200 focus:outline-none"
                   />
+                  <button
+                    type="button"
+                    title="Return the slate date to today in Eastern time."
+                    onClick={() => setSelectedDate(getTodayDateString())}
+                    className="text-emerald-400 hover:text-emerald-300 font-semibold"
+                  >
+                    Today
+                  </button>
                 </div>
 
                 {/* Time Slot Buttons */}
                 <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
                   <Clock className="w-3.5 h-3.5 text-slate-400 ml-2 mr-1" />
-                  {(['ALL', 'EARLY', 'AFTERNOON', 'LATE'] as TimeSlot[]).map((slot) => (
-                    <button
-                      key={slot}
-                      title={slot === 'ALL' ? 'Include every kickoff time.' : `Filter to the ${slot.toLowerCase()} time window in Eastern time.`}
-                      onClick={() => setTimeSlotFilter(slot)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                        timeSlotFilter === slot ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {slot === 'EARLY' ? 'Early (12-2PM)' : slot === 'AFTERNOON' ? 'Afternoon (2-7PM)' : slot === 'LATE' ? 'Late (7PM+)' : 'All Slots'}
-                    </button>
-                  ))}
+                  {(['ALL', 'EARLY', 'AFTERNOON', 'LATE'] as TimeSlot[]).map((slot) => {
+                    const isSelected = slot === 'ALL'
+                      ? timeSlotFilters.length === 0
+                      : timeSlotFilters.includes(slot);
+                    return (
+                      <button
+                        key={slot}
+                        title={slot === 'ALL'
+                          ? 'Include every kickoff time.'
+                          : `Filter to the ${slot.toLowerCase()} time window in Eastern time. Hold Ctrl/Cmd to select multiple windows.`}
+                        onClick={(event) => setTimeSlotFilters((current) =>
+                          toggleTimeSlotSelection(current, slot, event.ctrlKey || event.metaKey)
+                        )}
+                        aria-pressed={isSelected}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                          isSelected ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {slot === 'EARLY' ? 'Early (12-2PM)' : slot === 'AFTERNOON' ? 'Afternoon (2-7PM)' : slot === 'LATE' ? 'Late (7PM+)' : 'All Slots'}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* Top Ranking Limit Selector */}
@@ -664,13 +706,33 @@ export default function Home() {
 
                 {/* Auto-Load Slate Button */}
                 <button
-                  disabled={isLoadingSlate}
-                  title={freezeOdds ? 'Odds is frozen. Unfreeze Odds API before loading current props.' : 'Fetch current player props from The Odds API and refresh the ranked table. This spends credits.'}
+                  type="button"
+                  title={isDevTestMode
+                    ? 'Turn off DEV / Test Mode to enable paid data retrieval.'
+                    : 'Protect API credits by blocking all paid Odds and CFBD retrieval buttons.'}
+                  aria-pressed={isDevTestMode}
+                  onClick={() => {
+                    setIsDevTestMode((enabled) => {
+                      setSlateStatus(enabled
+                        ? 'Live mode enabled. Paid data retrieval buttons are available.'
+                        : 'DEV / Test Mode enabled. Paid data retrieval buttons are disabled.');
+                      return !enabled;
+                    });
+                  }}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
+                    isDevTestMode
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-lg shadow-amber-500/20'
+                      : 'bg-slate-900 text-emerald-300 border-emerald-500/40 hover:bg-slate-800'
+                  }`}
+                >
+                  {isDevTestMode ? '🧪 DEV / Test Mode: ON' : 'DEV / Test Mode: OFF'}
+                </button>
+                <button
+                  disabled={isLoadingSlate || isDevTestMode}
+                  title={isDevTestMode
+                    ? 'Disabled in DEV / Test Mode to protect Odds API credits.'
+                    : 'Fetch current player props from The Odds API and refresh the ranked table. This spends credits.'}
                   onClick={async () => {
-                    if (freezeOdds) {
-                      setSlateStatus('Odds API pull is frozen. Unfreeze it in the NCAAF Data Sync panel to refresh.');
-                      return;
-                    }
                     setIsLoadingSlate(true);
                     setSlateStatus('');
                     try {
@@ -678,7 +740,7 @@ export default function Home() {
                       const data = await res.json();
                       if (res.ok && data.success) {
                         await fetchProps();
-                        if (data.credits) setFeedCredits(data.credits);
+                        await fetchFeedCredits();
                         setSlateStatus(data.message || `Loaded ${data.count || 0} current props.`);
                       } else {
                         setSlateStatus(data.message || data.error || 'Unable to load the current slate.');
@@ -690,12 +752,28 @@ export default function Home() {
                       setIsLoadingSlate(false);
                     }
                   }}
-                  className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-all shadow-lg shadow-emerald-500/20"
+                  aria-busy={isLoadingSlate}
+                  className={`bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:border-slate-600 disabled:shadow-none disabled:cursor-not-allowed text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-all shadow-lg shadow-emerald-500/20 ${
+                    isLoadingSlate ? 'animate-pulse ring-2 ring-emerald-200' : ''
+                  }`}
                 >
                   {isLoadingSlate ? 'Loading current props...' : '⚡ Auto-Load Current Props'}
                 </button>
                 {slateStatus && (
                   <span className="text-xs text-slate-300" role="status">{slateStatus}</span>
+                )}
+                {isDevTestMode && (
+                  <div
+                    className="w-full flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"
+                    role="status"
+                  >
+                    <strong>Credit protection active:</strong>
+                    {' '}Odds and CFBD retrieval buttons are disabled.
+                    <span className="text-amber-100/80">
+                      Existing Neon data, exports, filters, and model calculations remain available.
+                      This mode expires after 12 hours and does not carry into a new browser tab session.
+                    </span>
+                  </div>
                 )}
                 {(
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
@@ -704,38 +782,16 @@ export default function Home() {
                       {ncaafSummary?.provider_usage.odds.requests ?? 0} req · {ncaafSummary?.provider_usage.odds.records ?? 0} rows ·
                       {' '}{feedCredits?.credits_used ?? '—'} used · {feedCredits?.credits_remaining ?? '—'} left ·
                       {' '}last {feedCredits?.credits_spent ?? '—'} credits / call {feedCredits?.last_request_credits ?? '—'}
-                      <button
-                        type="button"
-                        title={freezeOdds ? 'Allow future Odds API requests. This does not immediately pull data.' : 'Block future Odds API requests and protect remaining credits.'}
-                        onClick={() => setFreezeOdds((value) => !value)}
-                        className={`ml-1 px-2 py-1 rounded font-bold ${freezeOdds ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-                      >
-                        {freezeOdds ? 'Unfreeze' : 'Freeze'}
-                      </button>
+                      {isDevTestMode && <span className="ml-1 text-amber-300 font-bold">PROTECTED</span>}
                     </span>
                     <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
                       <strong className="text-slate-200">CFBD:</strong>
                       {ncaafSummary?.provider_usage.cfbd.requests ?? 0} req · {ncaafSummary?.provider_usage.cfbd.records ?? 0} rows
-                      <button
-                        type="button"
-                        title={freezeCfbd ? 'Allow CFBD season, usage, matchup, and game-log requests.' : 'Block future CFBD requests while preserving existing data.'}
-                        onClick={() => setFreezeCfbd((value) => !value)}
-                        className={`ml-1 px-2 py-1 rounded font-bold ${freezeCfbd ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-                      >
-                        {freezeCfbd ? 'Unfreeze' : 'Freeze'}
-                      </button>
+                      {isDevTestMode && <span className="ml-1 text-amber-300 font-bold">PROTECTED</span>}
                     </span>
                     <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
                       <strong className="text-slate-200">ESPN:</strong>
                       {ncaafSummary?.provider_usage.espn.requests ?? 0} req · {ncaafSummary?.provider_usage.espn.records ?? 0} rows
-                      <button
-                        type="button"
-                        title={freezeEspn ? 'Allow future ESPN injury-feed requests.' : 'Block future ESPN injury requests while preserving existing data.'}
-                        onClick={() => setFreezeEspn((value) => !value)}
-                        className={`ml-1 px-2 py-1 rounded font-bold ${freezeEspn ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-                      >
-                        {freezeEspn ? 'Unfreeze' : 'Freeze'}
-                      </button>
                     </span>
                   </div>
                 )}
@@ -751,30 +807,45 @@ export default function Home() {
                   />
                   <button
                     type="button"
-                    title="Sync props, season stats, and injuries while respecting all Freeze settings and the selected team/date/form scope."
-                    disabled={isSyncingNcaaf}
+                    title={isDevTestMode
+                      ? 'Disabled in DEV / Test Mode to protect Odds and CFBD credits.'
+                      : 'Sync props, season stats, and injuries for the selected team/date/form scope.'}
+                    disabled={isSyncingNcaaf || isDevTestMode}
                     onClick={syncNcaafData}
-                    className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px]"
+                    aria-busy={isSyncingNcaaf}
+                    className={`bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                      isSyncingNcaaf ? 'animate-pulse ring-2 ring-emerald-200' : ''
+                    }`}
                   >
                     {isSyncingNcaaf ? 'Syncing…' : 'Sync NCAAF Data'}
                   </button>
                   <button
                     type="button"
-                    title="Fast refresh for props/injuries plus CFBD lines, implied totals, venue data, and Open-Meteo kickoff weather. Respects freezes."
-                    disabled={isSyncingModeling}
+                    title={isDevTestMode
+                      ? 'Disabled in DEV / Test Mode to protect Odds and CFBD credits.'
+                      : 'Fast refresh for props/injuries plus CFBD lines, implied totals, venue data, and Open-Meteo kickoff weather.'}
+                    disabled={modelingSyncMode !== null || isDevTestMode}
                     onClick={() => void syncModelingData(false)}
-                    className="bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px]"
+                    aria-busy={modelingSyncMode === 'quick'}
+                    className={`bg-sky-500 hover:bg-sky-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                      modelingSyncMode === 'quick' ? 'animate-pulse ring-2 ring-sky-200' : ''
+                    }`}
                   >
-                    {isSyncingModeling ? 'Syncing modeling…' : 'Quick Sync'}
+                    {modelingSyncMode === 'quick' ? 'Quick syncing…' : 'Quick Sync'}
                   </button>
                   <button
                     type="button"
-                    title="Rebuild advanced CFBD team/player modeling and SportsDataverse EPA/WPA/QBR. No Odds API request is made by this modeling layer."
-                    disabled={isSyncingModeling}
+                    title={isDevTestMode
+                      ? 'Disabled in DEV / Test Mode to protect CFBD credits.'
+                      : 'Rebuild advanced CFBD team/player modeling and SportsDataverse EPA/WPA/QBR. No Odds API request is made by this modeling layer.'}
+                    disabled={modelingSyncMode !== null || isDevTestMode}
                     onClick={() => void syncModelingData(true)}
-                    className="bg-violet-500 hover:bg-violet-400 disabled:opacity-60 text-white font-bold px-3 py-1.5 rounded-lg text-[11px]"
+                    aria-busy={modelingSyncMode === 'full'}
+                    className={`bg-violet-500 hover:bg-violet-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                      modelingSyncMode === 'full' ? 'animate-pulse ring-2 ring-violet-200' : ''
+                    }`}
                   >
-                    Full Modeling Sync
+                    {modelingSyncMode === 'full' ? 'Full syncing…' : 'Full Modeling Sync'}
                   </button>
                   <a
                     href="/api/ncaaf/export"
@@ -858,6 +929,20 @@ export default function Home() {
               />
             </div>
 
+            {selectedSlateHasNoRows && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100" role="alert">
+                <strong>No data is currently visible for {selectedDate}.</strong>
+                <span className="block mt-1 text-xs text-amber-100/80">
+                  {lastLoadedSlateDate
+                    ? `The last recorded live slate is ${lastLoadedSlateDate}${feedCredits?.props_count == null ? '' : ` (${feedCredits.props_count} rows)`}. `
+                    : ''}
+                  {isDevTestMode
+                    ? 'Turn DEV / Test Mode off, then use “Auto-Load Current Props” to fetch the selected slate.'
+                    : 'Use “Auto-Load Current Props” to explicitly fetch the selected slate.'}
+                </span>
+              </div>
+            )}
+
             {/* Dashboard Table */}
             <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
               <table className="w-full text-left border-collapse">
@@ -889,7 +974,7 @@ export default function Home() {
                   {filteredProps.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="text-center py-8 text-slate-500">
-                        No player props match the selected slate date, sport, or time slot. Click &quot;Auto-Load Slate Games&quot; to populate.
+                        No player props match this date, league, time-window, and search configuration.
                       </td>
                     </tr>
                   ) : (
@@ -1242,10 +1327,12 @@ export default function Home() {
             <section className="bg-slate-900 border border-slate-800 rounded-xl p-6">
               <h2 className="text-lg font-bold text-white mb-4">Recommended Slate Workflow</h2>
               <ol className="list-decimal list-inside space-y-2 text-sm text-slate-300">
-                <li>Select NCAA, the slate date, and the desired kickoff window.</li>
+                <li>Select NCAA and the slate date (today in Eastern time is loaded by default). Use Today to return to it.</li>
+                <li>Select one kickoff window normally, or hold Ctrl/Cmd while clicking to combine multiple windows.</li>
                 <li>Choose Last 3, Last 5, or Last 10. Last 5 is the recommended balance of speed and coverage.</li>
                 <li>Enter team names when you want to limit requests to a small slate.</li>
-                <li>Keep Odds API frozen while building or validating CFBD, weather, ESPN, and modeling data.</li>
+                <li>Enable DEV / Test Mode while developing or validating the UI. Odds and CFBD retrieval controls become disabled and grey.</li>
+                <li>Turn DEV / Test Mode off before requesting new live props or modeling data.</li>
                 <li>Use Quick Sync for lines, injuries, venue, implied totals, and kickoff weather.</li>
                 <li>Use Full Modeling Sync when the entire advanced analytics dataset needs rebuilding.</li>
                 <li>Review rank tooltips, Evidence, Model 3.2, Data Source, and the Data Sources & Column Legend.</li>
@@ -1257,12 +1344,12 @@ export default function Home() {
               {[
                 {
                   title: 'Auto-Load Current Props',
-                  body: 'Fetches current player props for the selected league/date from The Odds API, then refreshes the ranked table. It spends Odds credits and is blocked while Odds is frozen.',
+                  body: 'Fetches current player props for the selected league/date from The Odds API, then refreshes the ranked table. The button becomes greyed out and disabled while DEV / Test Mode is on.',
                   source: 'The Odds API',
                 },
                 {
                   title: 'Sync NCAAF Data',
-                  body: 'Runs the standard Odds, CFBD season/game-log, and ESPN injury pipeline. Each provider is independently skipped when its Freeze button is active.',
+                  body: 'Runs the standard Odds, CFBD season/game-log, and ESPN injury pipeline. It is greyed out in DEV / Test Mode to prevent credit-bearing Odds and CFBD requests.',
                   source: 'Odds + CFBD + ESPN',
                 },
                 {
@@ -1276,9 +1363,9 @@ export default function Home() {
                   source: 'CFBD + SportsDataverse + Open-Meteo',
                 },
                 {
-                  title: 'Freeze / Unfreeze',
-                  body: 'Freeze prevents future requests to that provider and preserves existing Neon data. Odds starts frozen and all selections persist across browser refreshes. Clicking Unfreeze only enables requests; it does not pull immediately.',
-                  source: 'Odds, CFBD, ESPN',
+                  title: 'DEV / Test Mode',
+                  body: 'One master safety switch replaces all individual Freeze controls. It disables and greys out paid Odds/CFBD retrieval actions while leaving stored data, filters, exports, and calculations usable. The mode survives tab refresh for up to 12 hours.',
+                  source: 'Odds + CFBD',
                 },
                 {
                   title: 'Form: Last 3 / 5 / 10',

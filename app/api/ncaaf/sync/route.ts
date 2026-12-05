@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { syncNcaafData } from '@/lib/ncaaf-data-sync';
+import type { SpecificTimeSlot } from '@/lib/slates';
 
 export const maxDuration = 300;
 
@@ -10,6 +11,7 @@ export async function POST(request: Request) {
       season?: number;
       slateDate?: string;
       timeSlot?: string;
+      timeSlots?: SpecificTimeSlot[];
       recentWindow?: 3 | 5 | 10;
       freezeOdds?: boolean;
       freezeCfbd?: boolean;

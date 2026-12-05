@@ -1,5 +1,7 @@
 import { sql } from '@/lib/db';
 import { ensureAppPropsTable } from '@/lib/app-props';
+import { getDateInTimeZone, getTimeSlotFromDate } from '@/lib/slates';
+import type { SpecificTimeSlot } from '@/lib/slates';
 
 const ODDS_EVENTS_URL =
   'https://api.the-odds-api.com/v4/sports/americanfootball_ncaaf/events';
@@ -233,6 +235,8 @@ async function collectOddsProps(
   fetchImpl: typeof fetch,
   apiKey: string,
   teamFilter: string | undefined,
+  slateDate: string | undefined,
+  timeSlots: SpecificTimeSlot[] | undefined,
   warnings: string[]
 ): Promise<{
   props: NcaafProp[];
@@ -251,9 +255,12 @@ async function collectOddsProps(
   );
   if (!Array.isArray(data)) throw new Error('The Odds API returned an invalid events payload');
 
-  const events = (data as OddsEvent[]).filter((event) =>
-    matchesTeamFilter(event, filters)
-  );
+  const events = (data as OddsEvent[]).filter((event) => {
+    if (!matchesTeamFilter(event, filters)) return false;
+    if (slateDate && getDateInTimeZone(event.commence_time) !== slateDate) return false;
+    return !timeSlots?.length
+      || timeSlots.includes(getTimeSlotFromDate(new Date(event.commence_time)) as SpecificTimeSlot);
+  });
   requests += events.length;
   const eventResults = await Promise.all(events.map(async (event) => {
     try {
@@ -609,6 +616,7 @@ export async function collectNcaafDatasets(
     freezeOdds?: boolean;
     freezeCfbd?: boolean;
     freezeEspn?: boolean;
+    timeSlots?: SpecificTimeSlot[];
     modelScope?: NcaafModelScope;
   } = {},
   fetchImpl: typeof fetch = fetch
@@ -628,7 +636,14 @@ export async function collectNcaafDatasets(
     warnings.push('Odds API pull is frozen; existing prop rows were retained.');
   } else if (oddsKey) {
     try {
-      odds = await collectOddsProps(fetchImpl, oddsKey, input.teamFilter, warnings);
+      odds = await collectOddsProps(
+        fetchImpl,
+        oddsKey,
+        input.teamFilter,
+        input.slateDate,
+        input.timeSlots,
+        warnings
+      );
     } catch (error) {
       warnings.push(`Odds events unavailable: ${error instanceof Error ? error.message : String(error)}`);
       odds = { props: [], creditsSpent: 0, creditsRemaining: null, requests: 1 };
@@ -924,26 +939,20 @@ export async function syncNcaafData(
     freezeOdds?: boolean;
     freezeCfbd?: boolean;
     freezeEspn?: boolean;
+    timeSlots?: SpecificTimeSlot[];
   } = {},
   dependencies: SyncDependencies = {}
 ): Promise<NcaafSyncSummary> {
   let modelScope: NcaafModelScope | undefined;
   if (sql && !input.freezeCfbd) {
-    const slateDate = input.slateDate ?? new Date().toISOString().slice(0, 10);
-    const hourStart = input.timeSlot === 'EARLY'
-      ? 12
-      : input.timeSlot === 'AFTERNOON'
-        ? 14
-        : input.timeSlot === 'LATE'
-          ? 19
-          : null;
-    const hourEnd = input.timeSlot === 'EARLY'
-      ? 14
-      : input.timeSlot === 'AFTERNOON'
-        ? 19
-        : input.timeSlot === 'LATE'
-          ? 24
-          : null;
+    const slateDate = input.slateDate ?? getDateInTimeZone(new Date());
+    const selectedSlots = input.timeSlots?.filter(Boolean)
+      ?? (input.timeSlot && input.timeSlot !== 'ALL'
+        ? [input.timeSlot as SpecificTimeSlot]
+        : []);
+    const includesEarly = selectedSlots.length === 0 || selectedSlots.includes('EARLY');
+    const includesAfternoon = selectedSlots.length === 0 || selectedSlots.includes('AFTERNOON');
+    const includesLate = selectedSlots.length === 0 || selectedSlots.includes('LATE');
     const scopeRows = await sql`
       SELECT DISTINCT
         stat.team,
@@ -960,14 +969,20 @@ export async function syncNcaafData(
         AND prop."gameTime" IS NOT NULL
         AND (prop."gameTime" AT TIME ZONE 'America/New_York')::date = ${slateDate}::date
         AND (
-          ${hourStart}::integer IS NULL
-          OR EXTRACT(HOUR FROM prop."gameTime" AT TIME ZONE 'America/New_York')
-            >= ${hourStart}
-        )
-        AND (
-          ${hourEnd}::integer IS NULL
-          OR EXTRACT(HOUR FROM prop."gameTime" AT TIME ZONE 'America/New_York')
-            < ${hourEnd}
+          ${selectedSlots.length === 0}::boolean
+          OR (
+            EXTRACT(HOUR FROM prop."gameTime" AT TIME ZONE 'America/New_York') < 14
+            AND ${includesEarly}::boolean
+          )
+          OR (
+            EXTRACT(HOUR FROM prop."gameTime" AT TIME ZONE 'America/New_York') >= 14
+            AND EXTRACT(HOUR FROM prop."gameTime" AT TIME ZONE 'America/New_York') < 19
+            AND ${includesAfternoon}::boolean
+          )
+          OR (
+            EXTRACT(HOUR FROM prop."gameTime" AT TIME ZONE 'America/New_York') >= 19
+            AND ${includesLate}::boolean
+          )
         )
         AND stat.team IS NOT NULL
     `;
