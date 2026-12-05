@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
-  Trophy, Sliders, PlusCircle, BarChart3, CheckCircle2, Calendar, Clock, CircleHelp
+  Trophy, Sliders, PlusCircle, BarChart3, CheckCircle2, Calendar, Clock, CircleHelp,
+  Moon, Sun
 } from 'lucide-react';
 import {
   getDateInTimeZone,
@@ -11,6 +12,7 @@ import {
   toggleTimeSlotSelection,
 } from '@/lib/slates';
 import type { SpecificTimeSlot, TimeSlot } from '@/lib/slates';
+import { gradePropResult } from '@/lib/prop-results';
 import {
   NCAA_MODEL_3_2_VERSION,
   NCAA_MODEL_3_2_WEIGHTS,
@@ -69,6 +71,9 @@ interface PropRecord {
   weatherStatus?: string;
   matchupStatus?: string;
   roleStatus?: string;
+  actualStatValue?: number | null;
+  actualStatCategory?: string | null;
+  actualStatType?: string | null;
 }
 
 interface FeedCredits {
@@ -204,6 +209,7 @@ export default function Home() {
   const [timeSlotFilters, setTimeSlotFilters] = useState<SpecificTimeSlot[]>([]);
   const [recentWindow, setRecentWindow] = useState<3 | 5 | 10>(5);
   const [topLimit, setTopLimit] = useState<number>(20);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   
   const [searchQuery, setSearchQuery] = useState('');
   const [isSuccessToast, setIsSuccessToast] = useState(false);
@@ -364,6 +370,16 @@ export default function Home() {
   }, [isDevTestMode, testModeLoaded]);
 
   useEffect(() => {
+    try {
+      const storedTheme = window.localStorage.getItem('cj-omaha-theme');
+      if (storedTheme === 'light' || storedTheme === 'dark') {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setTheme(storedTheme);
+      }
+    } catch (error) {
+      console.error('Failed to restore theme:', error);
+    }
+
     void fetch('/api/ncaaf/data-dictionary')
       .then((response) => response.json())
       .then((data) => {
@@ -371,6 +387,11 @@ export default function Home() {
       })
       .catch((error) => console.error('Failed to load data dictionary:', error));
   }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem('cj-omaha-theme', theme);
+    document.documentElement.style.colorScheme = theme;
+  }, [theme]);
 
   useEffect(() => {
     void fetchProps();
@@ -466,6 +487,8 @@ export default function Home() {
       const data = await response.json() as ModelingSummary & { error?: string };
       if (!response.ok) throw new Error(data.error || 'Modeling sync failed');
       setModelingSummary(data);
+      await fetchProps();
+      await fetchFeedCredits();
     } catch (error) {
       setModelingSummary({
         mode: full ? 'full' : 'quick',
@@ -523,6 +546,11 @@ export default function Home() {
         ...prop,
         ...calc,
         direction: prop.direction ?? calc.direction,
+        resultStatus: gradePropResult({
+          actualValue: prop.actualStatValue == null ? undefined : Number(prop.actualStatValue),
+          line: Number(prop.sportsbookLine),
+          direction: prop.direction ?? calc.direction,
+        }),
         tierInfo: isMarketOnly
           ? { label: 'Market only', color: 'bg-sky-500/10 text-sky-300 border-sky-500/30' }
           : getConfidenceTier(calc.modelScore),
@@ -563,9 +591,22 @@ export default function Home() {
 
   const lastLoadedSlateDate = feedCredits?.slate_date?.slice(0, 10);
   const selectedSlateHasNoRows = filteredProps.length === 0 && !searchQuery.trim();
+  const isHistoricalSlate = Boolean(selectedDate && selectedDate < getTodayDateString());
+  const historicalHits = isHistoricalSlate
+    ? filteredProps.filter((prop) => prop.resultStatus === 'hit').length
+    : 0;
+  const historicalMisses = isHistoricalSlate
+    ? filteredProps.filter((prop) => prop.resultStatus === 'miss').length
+    : 0;
+  const historicalHitRate = historicalHits + historicalMisses > 0
+    ? Math.round(historicalHits / (historicalHits + historicalMisses) * 100)
+    : null;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased flex flex-col">
+    <div
+      data-theme={theme}
+      className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased flex flex-col"
+    >
       <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center space-x-3 cursor-pointer" onClick={() => setActiveTab('dashboard')}>
@@ -591,6 +632,15 @@ export default function Home() {
             </button>
             <button title="Open the complete guide to controls, data sources, scoring, credits, and freezes." onClick={() => setActiveTab('help')} className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-sm font-medium ${activeTab === 'help' ? 'bg-slate-800 text-emerald-400 border border-slate-700' : 'text-slate-400'}`}>
               <CircleHelp className="w-4 h-4" /> <span>Help</span>
+            </button>
+            <button
+              type="button"
+              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme.`}
+              onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
+              className="ml-2 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:text-white"
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </nav>
         </div>
@@ -943,6 +993,26 @@ export default function Home() {
               </div>
             )}
 
+            {isHistoricalSlate && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs text-slate-400">
+                <strong className="text-slate-200">Historical grading</strong>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/70" /> Hit
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-red-400/70" /> Miss
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-slate-500" /> Pending / push
+                </span>
+                <span className="ml-auto text-slate-500">
+                  {historicalHitRate == null
+                    ? 'Run Full Modeling Sync for finalized CFBD results on this date.'
+                    : `${historicalHits} hit · ${historicalMisses} missed · ${historicalHitRate}% directional hit rate`}
+                </span>
+              </div>
+            )}
+
             {/* Dashboard Table */}
             <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
               <table className="w-full text-left border-collapse">
@@ -979,7 +1049,16 @@ export default function Home() {
                     </tr>
                   ) : (
                       filteredProps.map((prop, index: number) => (
-                      <tr key={prop.id} className="hover:bg-slate-800/40">
+                      <tr
+                        key={prop.id}
+                        className={`transition-colors ${
+                          isHistoricalSlate && prop.resultStatus === 'hit'
+                            ? 'bg-emerald-500/[0.07] hover:bg-emerald-500/[0.11] shadow-[inset_3px_0_0_0_rgba(52,211,153,0.45)]'
+                            : isHistoricalSlate && prop.resultStatus === 'miss'
+                              ? 'bg-red-500/[0.06] hover:bg-red-500/[0.10] shadow-[inset_3px_0_0_0_rgba(248,113,113,0.40)]'
+                              : 'hover:bg-slate-800/40'
+                        }`}
+                      >
                           <td
                             className="py-3.5 px-4 font-bold text-slate-400 group relative"
                           >
@@ -1066,6 +1145,24 @@ export default function Home() {
                               : 'NOT SET'}
                             {prop.odds && (
                               <span className="block text-[10px] font-normal text-slate-500">Market price: {prop.odds}</span>
+                            )}
+                            {isHistoricalSlate && (
+                              <span
+                                className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                  prop.resultStatus === 'hit'
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                    : prop.resultStatus === 'miss'
+                                      ? 'border-red-500/30 bg-red-500/10 text-red-300'
+                                      : 'border-slate-700 bg-slate-800/60 text-slate-400'
+                                }`}
+                                title={prop.actualStatValue == null
+                                  ? 'No finalized game stat is available for this prop yet.'
+                                  : `Actual result: ${prop.actualStatValue}; prop line: ${prop.sportsbookLine}.`}
+                              >
+                                {prop.actualStatValue == null
+                                  ? 'Pending'
+                                  : `Actual ${prop.actualStatValue} · ${prop.resultStatus.toUpperCase()}`}
+                              </span>
                             )}
                           </td>
                         <td className="py-3.5 px-4">

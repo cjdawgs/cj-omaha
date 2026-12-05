@@ -145,6 +145,9 @@ export async function GET() {
         injury.status AS "injuryStatus",
         injury.comment AS "injuryComment",
         injury.updated_date AS "injuryUpdatedDate",
+        actual.stat_value AS "actualStatValue",
+        actual.category AS "actualStatCategory",
+        actual.stat_type AS "actualStatType",
         context.game_context AS "gameContext",
         context.opponent_analytics AS "opponentAnalytics",
         context.team_analytics AS "teamAnalytics"
@@ -158,6 +161,34 @@ export async function GET() {
         ORDER BY current_injury.updated_date DESC NULLS LAST
         LIMIT 1
       ) injury ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT game_stat.stat_value, game_stat.category, game_stat.stat_type
+        FROM base_game_stats game_stat
+        WHERE game_stat.player_key = prop.normalized_player_key
+          AND game_stat.game_date = (
+            prop."gameTime" AT TIME ZONE 'America/New_York'
+          )::date
+          AND game_stat.category = CASE
+            WHEN prop."propType" LIKE 'Passing%' THEN 'passing'
+            WHEN prop."propType" LIKE 'Pass %' THEN 'passing'
+            WHEN prop."propType" LIKE 'Rushing%' THEN 'rushing'
+            WHEN prop."propType" LIKE 'Receiving%' THEN 'receiving'
+            WHEN prop."propType" = 'Receptions' THEN 'receiving'
+            ELSE ''
+          END
+          AND game_stat.stat_type = CASE
+            WHEN prop."propType" = 'Passing Yds' THEN 'YDS'
+            WHEN prop."propType" = 'Passing TDs' THEN 'TD'
+            WHEN prop."propType" = 'Pass Attempts' THEN 'ATT'
+            WHEN prop."propType" = 'Pass Completions' THEN 'CMP'
+            WHEN prop."propType" = 'Rushing Yds' THEN 'YDS'
+            WHEN prop."propType" = 'Receiving Yds' THEN 'YDS'
+            WHEN prop."propType" = 'Receptions' THEN 'REC'
+            ELSE ''
+          END
+        ORDER BY game_stat.game_date DESC
+        LIMIT 1
+      ) actual ON TRUE
       LEFT JOIN LATERAL (
         SELECT
           jsonb_build_object(

@@ -1,6 +1,7 @@
 import { sql } from '@/lib/db';
 import { ensureAppPropsTable } from '@/lib/app-props';
 import { normalize_player_key } from '@/lib/ncaaf-data-sync';
+import { getDateInTimeZone } from '@/lib/slates';
 
 const CFBD_BASE_URL = 'https://api.collegefootballdata.com';
 const SDV_BASE_URL = 'https://raw.githubusercontent.com/sportsdataverse/cfbfastR-cfb-data/main';
@@ -128,21 +129,89 @@ async function getScopedProps(
     .map((team) => normalize_player_key(team.trim()))
     .filter(Boolean) ?? [];
   const rows = await sql`
-    SELECT DISTINCT
-      prop.game_id AS odds_game_id,
-      prop.player_key,
-      prop.player_name,
-      stats.team,
-      prop.market,
-      prop.line AS odds_line,
-      prop.selection AS odds_selection,
-      prop.commence_time,
-      split_part(prop.matchup, ' at ', 2) AS home_team,
-      split_part(prop.matchup, ' at ', 1) AS away_team
-    FROM ncaaf_player_props prop
-    LEFT JOIN ncaaf_player_stats stats
-      ON stats.player_key = prop.player_key
-    WHERE (prop.commence_time AT TIME ZONE 'America/New_York')::date = ${slateDate}::date
+    WITH app_prop_inputs AS MATERIALIZED (
+      SELECT DISTINCT
+        split_part(prop.external_id, ':', 1) AS odds_game_id,
+        regexp_replace(
+          regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
+          '[^a-z0-9]',
+          '',
+          'g'
+        ) AS player_key,
+        prop.player AS player_name,
+        COALESCE(stats.team, prop.team) AS team,
+        CASE prop."propType"
+          WHEN 'Passing Yds' THEN 'player_pass_yds'
+          WHEN 'Passing TDs' THEN 'player_pass_tds'
+          WHEN 'Pass Attempts' THEN 'player_pass_attempts'
+          WHEN 'Pass Completions' THEN 'player_pass_completions'
+          WHEN 'Rushing Yds' THEN 'player_rush_yds'
+          WHEN 'Receiving Yds' THEN 'player_reception_yds'
+          WHEN 'Receptions' THEN 'player_receptions'
+          ELSE prop."propType"
+        END AS market,
+        prop."sportsbookLine" AS odds_line,
+        COALESCE(prop.direction, 'over') AS odds_selection,
+        prop."gameTime" AS commence_time
+      FROM app_props prop
+      LEFT JOIN ncaaf_player_stats stats
+        ON stats.player_key = regexp_replace(
+          regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
+          '[^a-z0-9]',
+          '',
+          'g'
+        )
+      WHERE prop.league = 'NCAA'
+        AND prop.source = 'odds_api'
+        AND prop.external_id IS NOT NULL
+        AND array_length(string_to_array(prop.external_id, ':'), 1) = 4
+        AND prop."gameTime" IS NOT NULL
+        AND (prop."gameTime" AT TIME ZONE 'America/New_York')::date = ${slateDate}::date
+    ),
+    app_matchups AS MATERIALIZED (
+      SELECT DISTINCT
+        split_part(prop.external_id, ':', 1) AS odds_game_id,
+        split_part(prop.team, ' / ', 2) AS home_team,
+        split_part(prop.team, ' / ', 1) AS away_team
+      FROM app_props prop
+      WHERE prop.external_id IS NOT NULL
+        AND array_length(string_to_array(prop.external_id, ':'), 1) = 4
+        AND prop.team LIKE '% / %'
+    ),
+    canonical_props AS (
+      SELECT
+        prop.*,
+        COALESCE(matchup.home_team, prop.team) AS home_team,
+        COALESCE(matchup.away_team, prop.team) AS away_team
+      FROM app_prop_inputs prop
+      LEFT JOIN app_matchups matchup USING (odds_game_id)
+      UNION
+      SELECT
+        prop.game_id AS odds_game_id,
+        prop.player_key,
+        prop.player_name,
+        stats.team,
+        prop.market,
+        prop.line AS odds_line,
+        prop.selection AS odds_selection,
+        prop.commence_time,
+        split_part(prop.matchup, ' at ', 2) AS home_team,
+        split_part(prop.matchup, ' at ', 1) AS away_team
+      FROM ncaaf_player_props prop
+      LEFT JOIN ncaaf_player_stats stats
+        ON stats.player_key = prop.player_key
+      WHERE (prop.commence_time AT TIME ZONE 'America/New_York')::date = ${slateDate}::date
+        AND NOT EXISTS (
+          SELECT 1
+          FROM app_prop_inputs app_prop
+          WHERE app_prop.odds_game_id = prop.game_id
+            AND app_prop.player_key = prop.player_key
+            AND app_prop.market = prop.market
+            AND app_prop.odds_selection = prop.selection
+        )
+    )
+    SELECT DISTINCT *
+    FROM canonical_props
   `;
   const scoped = rows as ScopedProp[];
   return filters.length === 0
@@ -239,6 +308,129 @@ async function syncTeamMetrics(
     }
   }
   return count;
+}
+
+async function syncHistoricalPlayerResults(
+  scopedProps: ScopedProp[],
+  season: number,
+  slateDate: string,
+  apiKey: string,
+  warnings: string[]
+) {
+  if (slateDate >= getDateInTimeZone(new Date())) return 0;
+
+  const targetPlayers = new Set(scopedProps.map((prop) => prop.player_key));
+  const teams = [...new Set(scopedProps
+    .map((prop) => prop.team)
+    .filter((team): team is string => Boolean(team)))];
+  const records = new Map<string, {
+    game_id: string;
+    game_date: string;
+    week: number | null;
+    player_name: string;
+    player_key: string;
+    team: string;
+    category: string;
+    stat_type: string;
+    stat_value: number;
+    season: number;
+  }>();
+
+  for (const team of teams) {
+    try {
+      const encodedTeam = encodeURIComponent(team);
+      const [schedule, playerGames] = await Promise.all([
+        fetchJson(
+          `${CFBD_BASE_URL}/games?year=${season}&team=${encodedTeam}&seasonType=regular`,
+          { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
+        ) as Promise<Array<Record<string, unknown>>>,
+        fetchJson(
+          `${CFBD_BASE_URL}/games/players?year=${season}&team=${encodedTeam}&seasonType=regular`,
+          { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
+        ) as Promise<Array<Record<string, unknown>>>,
+      ]);
+      const selectedGames = new Map(schedule
+        .filter((game) =>
+          game.id
+          && game.startDate
+          && getDateInTimeZone(String(game.startDate)) === slateDate
+        )
+        .map((game) => [String(game.id), numberValue(game.week)]));
+
+      for (const item of playerGames) {
+        const gameId = String(item.gameId ?? item.id ?? '');
+        if (!selectedGames.has(gameId)) continue;
+        const entries = Array.isArray(item.teams)
+          ? item.teams as Array<Record<string, unknown>>
+          : [item];
+        for (const entry of entries) {
+          const statTeam = String(entry.team ?? entry.school ?? '');
+          for (const category of (Array.isArray(entry.categories)
+            ? entry.categories as Array<Record<string, unknown>>
+            : [])) {
+            for (const type of (Array.isArray(category.types)
+              ? category.types as Array<Record<string, unknown>>
+              : [])) {
+              for (const athlete of (Array.isArray(type.athletes)
+                ? type.athletes as Array<Record<string, unknown>>
+                : [])) {
+                const playerName = String(athlete.name ?? athlete.player ?? '');
+                const playerKey = normalize_player_key(playerName);
+                const statValue = numberValue(athlete.stat ?? athlete.value);
+                if (!playerName || statValue === null || !targetPlayers.has(playerKey)) continue;
+                const categoryName = String(category.name ?? 'other');
+                const statType = String(type.name ?? 'value');
+                records.set(`${gameId}:${playerKey}:${categoryName}:${statType}`, {
+                  game_id: gameId,
+                  game_date: slateDate,
+                  week: selectedGames.get(gameId) ?? null,
+                  player_name: playerName,
+                  player_key: playerKey,
+                  team: statTeam || team,
+                  category: categoryName,
+                  stat_type: statType,
+                  stat_value: statValue,
+                  season,
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch (error) {
+      warnings.push(`Historical player results unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+
+  const rows = [...records.values()];
+  if (!sql) return 0;
+  for (let offset = 0; offset < rows.length; offset += 500) {
+    const batch = rows.slice(offset, offset + 500);
+    await sql`
+      INSERT INTO ncaaf_player_game_stats (
+        game_id, game_date, week, player_name, player_key, team,
+        category, stat_type, stat_value, season
+      )
+      SELECT
+        item.game_id, item.game_date::date, item.week::integer,
+        item.player_name, item.player_key, item.team, item.category,
+        item.stat_type, item.stat_value::numeric, item.season::integer
+      FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) AS item(
+        game_id text, game_date text, week integer, player_name text,
+        player_key text, team text, category text, stat_type text,
+        stat_value numeric, season integer
+      )
+      ON CONFLICT (game_id, player_key, category, stat_type) DO UPDATE SET
+        game_date = EXCLUDED.game_date,
+        week = EXCLUDED.week,
+        player_name = EXCLUDED.player_name,
+        team = EXCLUDED.team,
+        stat_value = EXCLUDED.stat_value,
+        season = EXCLUDED.season
+    `;
+  }
+  return rows.length;
 }
 
 async function syncGameEnvironment(
@@ -584,10 +776,25 @@ export async function syncModelingData(
   const slateDate = options.slateDate ?? new Date().toISOString().slice(0, 10);
   const warnings: string[] = [];
   const scopedProps = await getScopedProps(slateDate, options.teamFilter);
+  if (scopedProps.length === 0) {
+    warnings.push(
+      `No Odds props exist for ${slateDate}${options.teamFilter ? ` and team filter "${options.teamFilter}"` : ''}. Run Auto-Load Current Props before modeling.`
+    );
+  }
   const teams = [...new Set(scopedProps
     .map((prop) => prop.team)
     .filter((team): team is string => Boolean(team)))];
   const playerKeys = new Set(scopedProps.map((prop) => prop.player_key));
+  const historicalResults = await syncHistoricalPlayerResults(
+    scopedProps,
+    season,
+    slateDate,
+    apiKey,
+    warnings
+  );
+  if (slateDate < getDateInTimeZone(new Date()) && historicalResults === 0) {
+    warnings.push(`No finalized player results were available for ${slateDate}.`);
+  }
   const environments = await syncGameEnvironment(scopedProps, season, apiKey, warnings);
   let metricTeams = 0;
   let players = 0;
