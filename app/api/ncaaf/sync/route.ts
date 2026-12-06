@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { syncNcaafData } from '@/lib/ncaaf-data-sync';
 import type { SpecificTimeSlot } from '@/lib/slates';
+import { getOddsRefreshMode } from '@/lib/odds-refresh-mode';
 
 export const maxDuration = 300;
 
@@ -17,7 +18,11 @@ export async function POST(request: Request) {
       freezeCfbd?: boolean;
       freezeEspn?: boolean;
     };
-    const summary = await syncNcaafData(body);
+    const summary = await syncNcaafData({
+      ...body,
+      freezeOdds: body.freezeOdds === true
+        || await getOddsRefreshMode() === 'cached',
+    });
     return NextResponse.json(summary);
   } catch (error) {
     console.error('NCAAF sync failed:', error);

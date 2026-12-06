@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { ensureAppPropsTable } from '@/lib/app-props';
 import { getDateInTimeZone } from '@/lib/slates';
+import { getOddsRefreshMode } from '@/lib/odds-refresh-mode';
 
 interface OddsOutcome {
   name: string;
@@ -214,8 +215,9 @@ export async function GET(request: Request) {
     await ensureAppPropsTable();
 
     const apiKey = process.env.ODDS_API_KEY;
+    const oddsRefreshMode = await getOddsRefreshMode();
 
-    if (!apiKey) {
+    if (!apiKey || oddsRefreshMode === 'cached') {
       const cachedProps = league === 'ALL'
         ? await sql`
             SELECT count(*)::int AS count
@@ -242,8 +244,8 @@ export async function GET(request: Request) {
         count,
         mode: 'cached',
         message: count > 0
-          ? `Showing ${count} current Neon props. Configure ODDS_API_KEY in Vercel to refresh live.`
-          : 'No stored props are available yet. Configure ODDS_API_KEY in Vercel to enable live loading.',
+          ? `Showing ${count} retained Neon props. Odds API refresh is safely disabled; stored NCAA/NFL data was not changed.`
+          : `No stored props are available for this scope. Odds API refresh is safely disabled${apiKey ? '.' : ' and the API key is not configured.'}`,
         credits: syncRows[0] ?? null,
       });
     }

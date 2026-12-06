@@ -173,6 +173,17 @@ interface FeedCredits {
   refreshed_at?: string;
 }
 
+interface OddsModeResponse {
+  mode: 'cached' | 'live';
+  retainedRows?: {
+    total: number;
+    nfl: number;
+    ncaaf: number;
+    nflModel32: number;
+  };
+  error?: string;
+}
+
 interface NcaafSyncSummary {
   props_count: number;
   stats_count: number;
@@ -345,7 +356,9 @@ const getPropEvidenceLabel = (prop: DisplayPropRecord) => {
       return `${prop.sportsbook} line${prop.bookmakers_count ? `; ${prop.bookmakers_count} books` : ''}; ${prop.roster_verified ? 'ESPN roster verified' : 'ESPN roster unverified'}; NFL 3.2 enrichment not loaded`;
     }
     return [
+      `${prop.nflModel32.projection.confidenceScore}/100 ${prop.nflModel32.projection.confidenceTier}`,
       `${prop.nflModel32.rolling.sampleSize}-week nflverse sample`,
+      `${prop.nflModel32.dataSources?.sourcesLoaded.length ?? 0}/9 active data sources`,
       prop.roster_verified ? 'ESPN roster verified' : 'ESPN roster unverified',
       prop.nflModel32.injury
         ? `injury: ${prop.nflModel32.injury.status}`
@@ -417,6 +430,9 @@ export default function Home() {
   const [isSyncingNcaaf, setIsSyncingNcaaf] = useState(false);
   const [ncaafSummary, setNcaafSummary] = useState<NcaafSyncSummary | null>(null);
   const [isDevTestMode, setIsDevTestMode] = useState(false);
+  const [oddsRefreshMode, setOddsRefreshMode] = useState<'cached' | 'live'>('cached');
+  const [retainedRows, setRetainedRows] = useState<OddsModeResponse['retainedRows']>();
+  const [isChangingOddsMode, setIsChangingOddsMode] = useState(false);
   const [testModeLoaded, setTestModeLoaded] = useState(false);
   const [dataDictionary, setDataDictionary] = useState<DataDictionaryEntry[]>([]);
   const [showDataLegend, setShowDataLegend] = useState(false);
@@ -629,6 +645,15 @@ export default function Home() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchFeedCredits();
+    void fetch('/api/settings/odds-refresh-mode')
+      .then((response) => response.json() as Promise<OddsModeResponse>)
+      .then((data) => {
+        if (data.mode) {
+          setOddsRefreshMode(data.mode);
+          setRetainedRows(data.retainedRows);
+        }
+      })
+      .catch((error) => console.error('Failed to load Odds refresh mode:', error));
   }, []);
 
   const syncNcaafData = async () => {
@@ -646,7 +671,7 @@ export default function Home() {
           slateDate: selectedDate,
           timeSlots: timeSlotFilters,
           recentWindow,
-          freezeOdds: isDevTestMode,
+          freezeOdds: isDevTestMode || oddsRefreshMode === 'cached',
           freezeCfbd: isDevTestMode,
           freezeEspn: false,
         }),
@@ -694,7 +719,7 @@ export default function Home() {
             slateDate: selectedDate,
             timeSlots: timeSlotFilters,
             recentWindow,
-            freezeOdds: isDevTestMode,
+            freezeOdds: isDevTestMode || oddsRefreshMode === 'cached',
             freezeCfbd: true,
             freezeEspn: false,
           }),
@@ -864,9 +889,7 @@ export default function Home() {
           }
         : prop.league === 'NFL'
           ? {
-              modelScore: Number.isFinite(Number(prop.marketScore))
-                ? Number(prop.marketScore)
-                : 0,
+              modelScore: 0,
               evidenceStatus: 'unverified' as const,
               direction: prop.direction ?? null,
               edgePct: 0,
@@ -1269,10 +1292,55 @@ export default function Home() {
                   {isDevTestMode ? '🧪 DEV / Test Mode: ON' : 'DEV / Test Mode: OFF'}
                 </button>
                 <button
+                  type="button"
+                  disabled={isChangingOddsMode}
+                  aria-pressed={oddsRefreshMode === 'live'}
+                  title={oddsRefreshMode === 'cached'
+                    ? 'Odds API is off. Click to allow live paid Odds API requests across future sessions.'
+                    : 'Odds API is live and may spend credits. Click to switch permanently to retained Neon cache mode.'}
+                  onClick={async () => {
+                    const nextMode = oddsRefreshMode === 'cached' ? 'live' : 'cached';
+                    setIsChangingOddsMode(true);
+                    try {
+                      const response = await fetch('/api/settings/odds-refresh-mode', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ mode: nextMode }),
+                      });
+                      const data = await response.json() as OddsModeResponse;
+                      if (!response.ok || !data.mode) {
+                        throw new Error(data.error || 'Unable to update Odds API mode');
+                      }
+                      setOddsRefreshMode(data.mode);
+                      setRetainedRows(data.retainedRows);
+                      setSlateStatus(data.mode === 'cached'
+                        ? 'Odds API switched to CACHE ONLY. Future sessions and scheduled jobs will use retained Neon data without paid requests.'
+                        : 'Odds API switched to LIVE. Auto-load and NCAAF sync may now spend credits.');
+                    } catch (error) {
+                      setSlateStatus(error instanceof Error ? error.message : 'Unable to update Odds API mode');
+                    } finally {
+                      setIsChangingOddsMode(false);
+                    }
+                  }}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
+                    oddsRefreshMode === 'cached'
+                      ? 'bg-sky-500/15 text-sky-200 border-sky-400/50'
+                      : 'bg-rose-500 text-white border-rose-400 shadow-lg shadow-rose-500/20'
+                  }`}
+                >
+                  {isChangingOddsMode
+                    ? 'Saving Odds mode…'
+                    : oddsRefreshMode === 'cached'
+                      ? 'Odds API: CACHE ONLY'
+                      : 'Odds API: LIVE · PAID'}
+                </button>
+                <button
                   disabled={isLoadingSlate || isDevTestMode}
                   title={isDevTestMode
                     ? 'Disabled in DEV / Test Mode to protect Odds API credits.'
-                    : 'Fetch current player props from The Odds API and refresh the ranked table. This spends credits.'}
+                    : oddsRefreshMode === 'cached'
+                      ? 'Load retained Neon props without making a paid Odds API request.'
+                      : 'Fetch current player props from The Odds API. This spends credits.'}
                   onClick={async () => {
                     setIsLoadingSlate(true);
                     setSlateStatus('');
@@ -1299,8 +1367,16 @@ export default function Home() {
                     isLoadingSlate ? 'animate-pulse ring-2 ring-emerald-200' : ''
                   }`}
                 >
-                  {isLoadingSlate ? 'Loading current props...' : '⚡ Auto-Load Current Props'}
+                  {isLoadingSlate
+                    ? 'Loading props...'
+                    : oddsRefreshMode === 'cached'
+                      ? 'Load Retained Props'
+                      : '⚡ Auto-Load Live Props'}
                 </button>
+                <span className="text-[10px] text-slate-400">
+                  Retained: {retainedRows?.total ?? '—'} rows · {retainedRows?.nflModel32 ?? '—'} NFL 3.2 ·
+                  {' '}{retainedRows?.ncaaf ?? '—'} NCAAF · {retainedRows?.nfl ?? '—'} NFL
+                </span>
                 {slateStatus && (
                   <span className="text-xs text-slate-300" role="status">{slateStatus}</span>
                 )}
@@ -1317,6 +1393,16 @@ export default function Home() {
                     </span>
                   </div>
                 )}
+                {oddsRefreshMode === 'cached' && (
+                  <div
+                    className="w-full flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200"
+                    role="status"
+                  >
+                    <strong>Odds API credit lock is ON:</strong>
+                    {' '}Auto-load, NCAAF sync, and the NFL cron use retained Neon props and cannot spend Odds API credits.
+                    This database setting persists across browser sessions until you switch back to LIVE.
+                  </div>
+                )}
                 {(
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                     <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
@@ -1324,7 +1410,8 @@ export default function Home() {
                       {ncaafSummary?.provider_usage.odds.requests ?? 0} req · {ncaafSummary?.provider_usage.odds.records ?? 0} rows ·
                       {' '}{feedCredits?.credits_used ?? '—'} used · {feedCredits?.credits_remaining ?? '—'} left ·
                       {' '}last {feedCredits?.credits_spent ?? '—'} credits / call {feedCredits?.last_request_credits ?? '—'}
-                      {isDevTestMode && <span className="ml-1 text-amber-300 font-bold">PROTECTED</span>}
+                      {(isDevTestMode || oddsRefreshMode === 'cached')
+                        && <span className="ml-1 text-sky-300 font-bold">CACHE ONLY</span>}
                     </span>
                     {leagueFilter !== 'NFL' && <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
                       <strong className="text-slate-200">CFBD:</strong>
@@ -1917,6 +2004,28 @@ export default function Home() {
                                   <span className={`block w-fit px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
                                     {prop.modelScore}/100 • {prop.tierInfo.label}
                                   </span>
+                                  <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-1.5 text-[9px]">
+                                    <div className="flex flex-wrap gap-x-2 text-slate-300">
+                                      <span>Completeness <strong className="text-white">
+                                        {prop.nflModel32.projection.dataCompletenessScore ?? '—'}/40
+                                      </strong></span>
+                                      <span>Signal alignment <strong className="text-white">
+                                        {prop.nflModel32.projection.signalAlignmentScore ?? '—'}/60
+                                      </strong></span>
+                                    </div>
+                                    <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5">
+                                      {prop.nflModel32.projection.components.map((component) => (
+                                        <span key={component.key} className="text-slate-400">
+                                          {component.key}:{' '}
+                                          <strong className="text-sky-200">
+                                            {component.value == null
+                                              ? 'n/a'
+                                              : `${Math.round(component.value * 100)}/100`}
+                                          </strong>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
                                   <span className="block text-[11px]">
                                     Projected <strong className="text-white">{prop.nflModel32.projection.projectedValue}</strong>
                                     {' '}vs line <span className="text-slate-400">{prop.sportsbookLine}</span>
@@ -1957,7 +2066,7 @@ export default function Home() {
                                       ? 'coverage unavailable'
                                       : `${Math.round(prop.nflModel32.defense.manCoverageRate * 100)}% man`}
                                   </span>
-                                  <details className="rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-[9px] text-slate-300">
+                                  <details open className="rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-[9px] text-slate-300">
                                     <summary className="cursor-pointer font-semibold text-sky-200">
                                       Data Sources: {prop.nflModel32.dataSources?.sourcesLoaded.length ?? 0} active ·{' '}
                                       {getNflSourceDetails(prop.nflModel32.dataSources).filter((source) =>
