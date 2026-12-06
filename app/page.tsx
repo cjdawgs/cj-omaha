@@ -246,9 +246,12 @@ const getConfidenceTier = (score: number) => {
   return { label: 'Pass', color: 'bg-slate-700/40 text-slate-400 border-slate-600/40' };
 };
 
-const getPropEvidenceLabel = (prop: PropRecord & {
+type DisplayPropRecord = Omit<PropRecord, 'direction'> & {
+  direction?: 'over' | 'under' | null;
   missingGates?: string[];
-}) => {
+};
+
+const getPropEvidenceLabel = (prop: DisplayPropRecord) => {
   if (prop.league === 'NFL') {
     if (!prop.nflModel32) {
       return `${prop.sportsbook} line${prop.bookmakers_count ? `; ${prop.bookmakers_count} books` : ''}; ${prop.roster_verified ? 'ESPN roster verified' : 'ESPN roster unverified'}; NFL 3.2 enrichment not loaded`;
@@ -282,7 +285,7 @@ const getPropEvidenceLabel = (prop: PropRecord & {
   ].filter(Boolean).join('; ');
 };
 
-const getPropSourceLabel = (prop: PropRecord) => {
+const getPropSourceLabel = (prop: DisplayPropRecord) => {
   if (prop.league === 'NFL') {
     return [
       'The Odds API',
