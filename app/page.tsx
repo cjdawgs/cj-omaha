@@ -23,6 +23,7 @@ import {
   calculateNcaaPropEdge,
 } from '@/lib/ncaa-model';
 import { parseImportedProps } from '@/lib/slate-import';
+import { consolidatePreferredProps } from '@/lib/prop-selection';
 
 interface PropRecord {
   id: number;
@@ -542,6 +543,33 @@ const getPlayerIdentity = (prop: DisplayPropRecord) => {
   };
 };
 
+const normalizeLegacyNflScore = (
+  prop: DisplayPropRecord,
+): { score: number; completeness: number; alignment: number } | null => {
+  const projection = prop.nflModel32?.projection;
+  if (!projection || Array.isArray(projection.drivers)) return null;
+  const loadedCount = prop.nflModel32?.dataSources?.sourcesLoaded.length ?? 0;
+  const attempted = prop.nflModel32?.dataSources?.sourcesAttempted ?? 9;
+  const sampleSize = prop.nflModel32?.rolling.sampleSize ?? 0;
+  const loaded = new Set(prop.nflModel32?.dataSources?.sourcesLoaded ?? []);
+  const completeness = Math.max(0, Math.min(40,
+    (loadedCount / Math.max(1, attempted)) * 25
+    + Math.min(1, sampleSize / 4) * 15
+    - (loaded.has('nflverse_injuries_espn') ? 0 : 8)
+  ));
+  const selectedEdge = Math.max(0, projection.edgePct);
+  const probabilityScore = Math.max(0, Math.min(1, (projection.winProbability - 50) / 49)) * 20;
+  const edgeScore = Math.min(18, selectedEdge * 0.9);
+  const varianceRatio = projection.stdDev / Math.max(1, Math.abs(projection.projectedValue));
+  const varianceScore = Math.max(0, Math.min(12, 12 - varianceRatio * 12));
+  const alignment = Math.min(60, probabilityScore + edgeScore + varianceScore);
+  return {
+    score: Math.round(Math.min(92, completeness + alignment)),
+    completeness: Math.round(completeness),
+    alignment: Math.round(alignment),
+  };
+};
+
 const getPropEvidenceLabel = (prop: DisplayPropRecord) => {
   if (prop.league === 'NFL') {
     if (!prop.nflModel32) {
@@ -1033,11 +1061,23 @@ export default function Home() {
   };
 
   const evaluatedProps = useMemo(() => {
-    return propsData.map((prop) => {
+    const scored = propsData.map((prop) => {
       const nflProjection = prop.league === 'NFL' ? prop.nflModel32?.projection : null;
+      const normalizedLegacyScore = prop.league === 'NFL'
+        ? normalizeLegacyNflScore(prop)
+        : null;
+      const nflModelScore = normalizedLegacyScore?.score
+        ?? nflProjection?.confidenceScore
+        ?? 0;
+      const nflCompleteness = normalizedLegacyScore?.completeness
+        ?? nflProjection?.dataCompletenessScore
+        ?? 0;
+      const nflAlignment = normalizedLegacyScore?.alignment
+        ?? nflProjection?.signalAlignmentScore
+        ?? 0;
       const calc = nflProjection
         ? {
-            modelScore: nflProjection.confidenceScore,
+            modelScore: nflModelScore,
             evidenceStatus: 'partial' as const,
             direction: prop.direction ?? null,
             edgePct: nflProjection.edgePct,
@@ -1047,19 +1087,19 @@ export default function Home() {
               {
                 key: 'data completeness',
                 value: Math.round(
-                  ((nflProjection.dataCompletenessScore ?? 0) / 40) * 100
+                  (nflCompleteness / 40) * 100
                 ),
                 weight: 40,
-                points: nflProjection.dataCompletenessScore ?? 0,
+                points: nflCompleteness,
                 status: 'evaluated' as const,
               },
               {
                 key: 'signal alignment',
                 value: Math.round(
-                  ((nflProjection.signalAlignmentScore ?? 0) / 60) * 100
+                  (nflAlignment / 60) * 100
                 ),
                 weight: 60,
-                points: nflProjection.signalAlignmentScore ?? 0,
+                points: nflAlignment,
                 status: 'evaluated' as const,
               },
             ],
@@ -1095,13 +1135,16 @@ export default function Home() {
           ? { label: 'Market only', color: 'bg-sky-500/10 text-sky-300 border-sky-500/30' }
           : nflProjection
             ? {
-                label: nflProjection.confidenceTier,
+                label: normalizedLegacyScore
+                  ? getConfidenceTier(calc.modelScore).label
+                  : nflProjection.confidenceTier,
                 color: getConfidenceTier(calc.modelScore).color,
               }
             : getConfidenceTier(calc.modelScore),
       };
     });
-  }, [propsData]);
+    return consolidatePreferredProps(scored, selectedDate);
+  }, [propsData, selectedDate]);
 
   const rankedProps = useMemo(() => {
     return evaluatedProps.filter((p) => {
@@ -1325,14 +1368,6 @@ export default function Home() {
                   <span className="text-[10px] font-semibold text-sky-300">
                     {formatSelectedSlateDate(selectedDate)}
                   </span>
-                  <button
-                    type="button"
-                    title="Return the slate date to today in Eastern time."
-                    onClick={() => setSelectedDate(getTodayDateString())}
-                    className="text-emerald-400 hover:text-emerald-300 font-semibold"
-                  >
-                    Today
-                  </button>
                 </div>
 
                 <div

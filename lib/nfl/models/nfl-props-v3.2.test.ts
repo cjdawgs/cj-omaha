@@ -144,3 +144,18 @@ test('missing key feeds lower dynamic confidence', () => {
   assert.ok(incomplete.stdDev > complete.stdDev);
   assert.ok(['HIGH', 'MEDIUM', 'LOW'].includes(incomplete.confidenceTier));
 });
+
+test('wrong-direction projections do not receive perfect edge confidence', () => {
+  const over = calculateNfl32EnhancedProjection({
+    ...base,
+    sportsbookLine: 100,
+  });
+  const under = calculateNfl32EnhancedProjection({
+    ...base,
+    sportsbookLine: 100,
+    direction: 'under',
+  });
+  assert.ok(over.confidenceScore < under.confidenceScore);
+  assert.ok(under.confidenceScore <= 95);
+  assert.ok(over.confidenceScore < 100);
+});

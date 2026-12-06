@@ -113,11 +113,17 @@ export function calculateNfl32EnhancedProjection(
     1,
     99,
   );
-  const edgeScore = clamp(Math.abs(base.edgePct) * 1.5, 0, 25);
-  const varianceScore = clamp(
-    20 - (stdDev / projectionScale) * 15,
+  const selectedEdge = Math.max(0, base.edgePct);
+  const edgeScore = clamp(selectedEdge * 0.9, 0, 18);
+  const probabilityScore = clamp(
+    (winProbability - 50) / 49,
     0,
-    20,
+    1,
+  ) * 20;
+  const varianceScore = clamp(
+    12 - (stdDev / projectionScale) * 12,
+    0,
+    12,
   );
   const signals = [
     (usageBoost * volumeShare * separationBoost) - 1,
@@ -141,14 +147,14 @@ export function calculateNfl32EnhancedProjection(
       3,
     );
   const alignmentScore = clamp(
-    edgeScore + varianceScore + agreement * 15 + marketAdjustment,
+    edgeScore + probabilityScore + varianceScore + agreement * 10 + marketAdjustment,
     0,
     60,
   );
   const confidenceScore = Math.round(clamp(
     dataCompletenessScore + alignmentScore,
     0,
-    100,
+    95,
   ));
   const drivers = [
     `${Math.round((usageBoost - 1) * 100)}% usage-share adjustment`,

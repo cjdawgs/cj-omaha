@@ -178,12 +178,28 @@ export function calculateNfl32Projection(input: Nfl32ProjectionInput): Nfl32Proj
   const edgePct = input.sportsbookLine === 0
     ? 0
     : (signedEdge / Math.abs(input.sportsbookLine)) * 100;
-  const evidenceScore = clamp(38 + input.rolling.sampleSize * 8, 38, 70)
-    + clamp((input.marketConfidence ?? 50) * 0.14, 0, 14)
-    + clamp(Math.abs(edgePct) * 0.65, 0, 16)
-    + clamp((input.defense.sampleSize + input.rolling.sampleSize) * 0.5, 0, 4)
-    - (input.weather.isDome ? 0 : Math.max(0, 1 - weather) * 35);
-  const confidenceScore = Math.round(clamp(evidenceScore, 0, 100));
+  const selectedEdge = Math.max(0, edgePct);
+  const sampleEvidence = clamp(input.rolling.sampleSize / 4, 0, 1) * 24;
+  const defenseEvidence = clamp(input.defense.sampleSize / 4, 0, 1) * 10;
+  const marketEvidence = clamp((input.marketConfidence ?? 0) / 100, 0, 1) * 8;
+  const directionalProbability = clamp((winProbability - 50) / 49, 0, 1) * 28;
+  const edgeEvidence = clamp(selectedEdge / 18, 0, 1) * 18;
+  const varianceEvidence = clamp(
+    8 - (stdDev / Math.max(1, Math.abs(projectedValue))) * 8,
+    0,
+    8,
+  );
+  const weatherEvidence = input.weather.isDome
+    ? 4
+    : clamp(weather - 0.75, 0, 1) * 4;
+  const evidenceScore = sampleEvidence
+    + defenseEvidence
+    + marketEvidence
+    + directionalProbability
+    + edgeEvidence
+    + varianceEvidence
+    + weatherEvidence;
+  const confidenceScore = Math.round(clamp(evidenceScore, 0, 92));
   const americanOdds = Number(input.odds);
   const winProfit = Number.isFinite(americanOdds) && americanOdds !== 0
     ? americanOdds > 0

@@ -130,6 +130,31 @@ export async function POST(request: Request) {
       return NextResponse.json({ inserted: 0, skipped: rows.length });
     }
 
+    const selectedExternalIds = eligibleRows.map((row) => ({
+      slate_date: row.slateDate,
+      prop_external_id: row.externalId,
+    }));
+    await sql`
+      DELETE FROM app_model_predictions prediction
+      WHERE EXISTS (
+        SELECT 1
+        FROM jsonb_to_recordset(${JSON.stringify(selectedExternalIds)}::jsonb) AS selected(
+          slate_date date,
+          prop_external_id text
+        )
+        WHERE selected.slate_date = prediction.slate_date
+      )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM jsonb_to_recordset(${JSON.stringify(selectedExternalIds)}::jsonb) AS selected(
+            slate_date date,
+            prop_external_id text
+          )
+          WHERE selected.slate_date = prediction.slate_date
+            AND selected.prop_external_id = prediction.prop_external_id
+        )
+    `;
+
     for (let offset = 0; offset < eligibleRows.length; offset += 500) {
       const batch = eligibleRows.slice(offset, offset + 500).map((row) => ({
         external_id: row.externalId,
