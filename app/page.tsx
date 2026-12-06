@@ -105,6 +105,7 @@ interface PropRecord {
     };
     identity?: {
       team: string | null;
+      position: string | null;
     } | null;
     gameContext?: {
       opponent: string | null;
@@ -374,21 +375,56 @@ type DisplayPropRecord = Omit<PropRecord, 'direction'> & {
   missingGates?: string[];
 };
 
-const getPlayerMatchup = (prop: DisplayPropRecord) => {
-  const team = prop.league === 'NFL'
-    ? prop.nflModel32?.gameContext?.homeTeam === prop.team
-      || prop.nflModel32?.gameContext?.awayTeam === prop.team
-      ? prop.team
-      : prop.nflModel32?.identity?.team ?? prop.team
-    : prop.gameContext?.team ?? prop.team;
-  const nflContext = prop.nflModel32?.gameContext;
-  const opponent = prop.league === 'NFL'
-    ? nflContext?.opponent ?? prop.gameContext?.opponent ?? null
-    : prop.gameContext?.opponent ?? null;
+const NFL_TEAM_ABBREVIATIONS: Record<string, string> = {
+  ARI: 'ARI', ATL: 'ATL', BAL: 'BAL', BUF: 'BUF', CAR: 'CAR', CHI: 'CHI',
+  CIN: 'CIN', CLE: 'CLE', DAL: 'DAL', DEN: 'DEN', DET: 'DET', GB: 'GB',
+  HOU: 'HOU', IND: 'IND', JAX: 'JAX', KC: 'KC', LV: 'LV', LAC: 'LAC',
+  LAR: 'LAR', MIA: 'MIA', MIN: 'MIN', NE: 'NE', NO: 'NO', NYG: 'NYG',
+  NYJ: 'NYJ', PHI: 'PHI', PIT: 'PIT', SF: 'SF', SEA: 'SEA', TB: 'TB',
+  TEN: 'TEN', WAS: 'WAS',
+};
+
+const shortTeamName = (team: string | null | undefined) => {
+  const normalized = (team ?? '').trim();
+  if (!normalized || normalized.includes(' / ')) return '—';
+  const upper = normalized.toUpperCase();
+  if (NFL_TEAM_ABBREVIATIONS[upper]) return NFL_TEAM_ABBREVIATIONS[upper];
+  if (upper.length <= 6 && /^[A-Z0-9&]+$/.test(upper)) return upper;
+  const words = normalized
+    .replace(/\b(university|state|tech|college)\b/gi, (word) => word.toUpperCase())
+    .split(/\s+/)
+    .filter((word) => !/^(flames|falcons|bulldogs|tigers|owls|bears|wildcats|eagles|cougars|gamecocks|trojans|knights|road runners|cardinals|panthers|huskies|boilermakers|rams|wolves|horned frogs)$/i.test(word));
+  if (words.length === 1) return words[0].slice(0, 5).toUpperCase();
+  return words.map((word) => word[0]).join('').slice(0, 5).toUpperCase();
+};
+
+const getPlayerIdentity = (prop: DisplayPropRecord) => {
+  const marketPosition = prop.propType.includes('Pass')
+    ? 'QB'
+    : prop.propType.includes('Rush')
+      ? 'RB'
+      : prop.propType.includes('Receiv') || prop.propType === 'Receptions'
+        ? 'WR'
+        : 'ATH';
+  const position = (
+    prop.nflModel32?.identity?.position
+    ?? prop.position
+    ?? marketPosition
+  ).toUpperCase();
+  const rawTeam = prop.league === 'NFL'
+    ? prop.nflModel32?.identity?.team ?? prop.team
+    : prop.gameContext?.team
+      && prop.team.includes(' / ')
+      ? prop.gameContext.team
+      : prop.team;
   const isHome = prop.league === 'NFL'
-    ? nflContext?.isHome ?? null
+    ? prop.nflModel32?.gameContext?.isHome ?? null
     : prop.gameContext?.isHome ?? null;
-  return { team, opponent, isHome };
+  return {
+    position,
+    team: shortTeamName(rawTeam),
+    isHome,
+  };
 };
 
 const getPropEvidenceLabel = (prop: DisplayPropRecord) => {
@@ -1764,6 +1800,12 @@ export default function Home() {
                         ? 'Run Full Modeling Sync for finalized CFBD results on this date.'
                         : `${historicalHits} hit · ${historicalMisses} missed · ${historicalHitRate}% directional hit rate`)}
                   </span>
+                  {lookbackSummary && lookbackSummary.settled > 0 ? (
+                    <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-bold text-emerald-300">
+                      <span>{historicalHits} full-slate hits</span>
+                      <span className="text-slate-500">of {lookbackSummary.settled}</span>
+                    </span>
+                  ) : null}
                 </div>
                 {lookbackSummary && (
                   <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
@@ -2070,24 +2112,20 @@ export default function Home() {
                             </span>
                           )}
                           {(() => {
-                            const matchup = getPlayerMatchup(prop);
+                            const identity = getPlayerIdentity(prop);
                             return (
                               <>
                                 <span className="block">
                                   {prop.player}
-                                  <span className="ml-1 text-[9px] font-semibold text-slate-500">
-                                    ({prop.position ?? 'ATH'})
+                                  <span className="ml-1 text-[9px] font-semibold text-sky-400">
+                                    ({identity.position})
                                   </span>
                                 </span>
                                 <span className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] font-medium text-slate-500">
-                                  <span className="text-slate-400">{matchup.team}</span>
-                                  {matchup.opponent ? (
-                                    <>
-                                      <span>vs</span>
-                                      <span>{matchup.opponent}</span>
-                                    </>
-                                  ) : null}
-                                  {matchup.isHome ? (
+                                  <span className="text-slate-400" title={prop.team}>
+                                    {identity.team}
+                                  </span>
+                                  {identity.isHome ? (
                                     <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 text-[8px] font-bold tracking-wide text-emerald-300">
                                       HOME
                                     </span>
