@@ -24,7 +24,7 @@ import {
 } from '@/lib/ncaa-model';
 import { parseImportedProps } from '@/lib/slate-import';
 import { consolidatePreferredProps } from '@/lib/prop-selection';
-import { getNflStadium } from '@/lib/constants/nfl-stadiums';
+import { getNflStadium, NFL_STADIUMS } from '@/lib/constants/nfl-stadiums';
 
 interface PropRecord {
   id: number;
@@ -526,6 +526,45 @@ const shortTeamName = (team: string | null | undefined) => {
   return words.map((word) => word[0]).join('').slice(0, 5).toUpperCase();
 };
 
+const getNflTeamCode = (team: string | null | undefined) => {
+  if (!team) return null;
+  const stadium = getNflStadium(team);
+  return stadium
+    ? Object.entries(NFL_STADIUMS).find(([, entry]) => entry.team === stadium.team)?.[0] ?? null
+    : null;
+};
+
+const getNflMatchupIdentity = (prop: DisplayPropRecord) => {
+  const homeTeam = prop.nflModel32?.gameContext?.homeTeam
+    ?? prop.model_payload?.homeTeam
+    ?? null;
+  const awayTeam = prop.nflModel32?.gameContext?.awayTeam
+    ?? prop.model_payload?.awayTeam
+    ?? null;
+  const homeCode = getNflTeamCode(homeTeam);
+  const awayCode = getNflTeamCode(awayTeam);
+  const identityCode = getNflTeamCode(prop.nflModel32?.identity?.team);
+  const propCode = getNflTeamCode(prop.team);
+  const matchupIsKnown = homeCode !== null || awayCode !== null;
+  const matchedTeamCode = [identityCode, propCode].find((code) =>
+    code !== null && (code === homeCode || code === awayCode)
+  ) ?? null;
+  const teamCode = matchedTeamCode
+    ?? (matchupIsKnown ? '—' : identityCode ?? propCode ?? shortTeamName(prop.team));
+  return {
+    homeTeam,
+    awayTeam,
+    homeCode,
+    awayCode,
+    teamCode,
+    isHome: matchedTeamCode === homeCode && matchedTeamCode !== awayCode
+      ? true
+      : matchedTeamCode === awayCode && matchedTeamCode !== homeCode
+        ? false
+        : null,
+  };
+};
+
 const getPlayerIdentity = (prop: DisplayPropRecord) => {
   const marketPosition = prop.propType.includes('Pass')
     ? 'QB'
@@ -539,67 +578,47 @@ const getPlayerIdentity = (prop: DisplayPropRecord) => {
     ?? prop.position
     ?? marketPosition
   ).toUpperCase();
+  const nflIdentity = prop.league === 'NFL' ? getNflMatchupIdentity(prop) : null;
   const rawTeam = prop.league === 'NFL'
-    ? prop.nflModel32?.identity?.team ?? prop.team
+    ? nflIdentity?.teamCode
     : prop.gameContext?.team
       && prop.team.includes(' / ')
       ? prop.gameContext.team
       : prop.team;
-  const isHome = prop.league === 'NFL'
-    ? prop.nflModel32?.gameContext?.isHome ?? null
-    : prop.gameContext?.isHome ?? null;
   return {
     position,
     team: shortTeamName(rawTeam),
-    isHome,
+    isHome: nflIdentity?.isHome ?? prop.gameContext?.isHome ?? null,
   };
 };
 
 const getMatchupDetails = (prop: DisplayPropRecord) => {
-  const nflContext = prop.nflModel32?.gameContext;
-  const fallbackHomeTeam = prop.model_payload?.homeTeam ?? null;
-  const fallbackAwayTeam = prop.model_payload?.awayTeam ?? null;
-  const playerStadium = getNflStadium(prop.team);
-  const fallbackHomeStadium = fallbackHomeTeam
-    ? getNflStadium(fallbackHomeTeam)
-    : undefined;
-  const fallbackAwayStadium = fallbackAwayTeam
-    ? getNflStadium(fallbackAwayTeam)
-    : undefined;
-  const fallbackIsHome = fallbackHomeTeam
-    && playerStadium?.team === fallbackHomeStadium?.team
-    ? true
-    : fallbackAwayTeam
-      && playerStadium?.team === fallbackAwayStadium?.team
-      ? false
-      : null;
-  const fallbackOpponent = fallbackIsHome === true
-    ? fallbackAwayTeam
-    : fallbackIsHome === false
-      ? fallbackHomeTeam
-      : null;
-  const opponent = prop.league === 'NFL'
-    ? nflContext?.opponent ?? fallbackOpponent
-    : prop.gameContext?.opponent;
-  const isHome = prop.league === 'NFL'
-    ? nflContext?.isHome ?? fallbackIsHome
-    : prop.gameContext?.isHome;
-  const homeTeam = nflContext?.homeTeam ?? fallbackHomeTeam;
-  const stadium = homeTeam ? getNflStadium(homeTeam) : null;
-  const modeledStadium = prop.nflModel32?.weather?.stadium;
-  const venue = prop.league === 'NFL'
-    ? [
-      modeledStadium && modeledStadium !== 'Unknown'
-        ? modeledStadium
-        : stadium?.name ?? 'Venue unavailable',
-      stadium?.city ?? '',
-    ].filter(Boolean).join(' · ')
-    : prop.gameContext?.venue
-      ? `${prop.gameContext.venue}${prop.gameContext.indoor ? ' · Indoor' : ''}`
-      : 'Venue unavailable';
+  if (prop.league === 'NFL') {
+    const matchup = getNflMatchupIdentity(prop);
+    const opponentCode = matchup.isHome === true
+      ? matchup.awayCode
+      : matchup.isHome === false
+        ? matchup.homeCode
+        : getNflTeamCode(prop.nflModel32?.gameContext?.opponent);
+    const stadium = matchup.homeTeam ? getNflStadium(matchup.homeTeam) : null;
+    const modeledStadium = prop.nflModel32?.weather?.stadium;
+    return {
+      opponent: opponentCode ?? '—',
+      venue: [
+        modeledStadium && modeledStadium !== 'Unknown'
+          ? modeledStadium
+          : stadium?.name ?? 'Venue unavailable',
+        stadium?.city ?? '',
+      ].filter(Boolean).join(' · '),
+      location: matchup.isHome == null ? '—' : matchup.isHome ? 'HOME' : 'AWAY',
+    };
+  }
+  const isHome = prop.gameContext?.isHome;
   return {
-    opponent: opponent ?? '—',
-    venue,
+    opponent: prop.gameContext?.opponent ?? '—',
+    venue: prop.gameContext?.venue
+      ? `${prop.gameContext.venue}${prop.gameContext.indoor ? ' · Indoor' : ''}`
+      : 'Venue unavailable',
     location: isHome == null ? '—' : isHome ? 'HOME' : 'AWAY',
   };
 };
@@ -695,6 +714,8 @@ export default function Home() {
   
   const [searchQuery, setSearchQuery] = useState('');
   const [showMatchupColumn, setShowMatchupColumn] = useState(true);
+  const [showTeamFilters, setShowTeamFilters] = useState(false);
+  const [selectedTeamFilters, setSelectedTeamFilters] = useState<string[]>([]);
   const [matchupFilter, setMatchupFilter] = useState('');
   const [sortColumn, setSortColumn] = useState<'model' | 'player' | 'team' | 'opponent' | 'venue'>('model');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
@@ -924,6 +945,8 @@ export default function Home() {
 
   const selectLeague = (league: string) => {
     setLeagueFilter(league);
+    setSelectedTeamFilters([]);
+    setShowTeamFilters(false);
     setNcaafSummary(null);
     setModelingSummary(null);
     setNfl32Summary(null);
@@ -1246,6 +1269,31 @@ export default function Home() {
     return consolidatePreferredProps(scored, selectedDate);
   }, [propsData, selectedDate]);
 
+  const availableTeamOptions = useMemo(() => {
+    const options = new Map<string, { key: string; code: string; label: string; count: number }>();
+    evaluatedProps.forEach((prop) => {
+      if (leagueFilter !== 'ALL' && prop.league !== leagueFilter) return;
+      if (selectedDate && prop.gameTime && getDateInTimeZone(prop.gameTime) !== selectedDate) return;
+      if (timeSlotFilters.length > 0 && prop.gameTime) {
+        const slot = getTimeSlotFromDate(new Date(prop.gameTime));
+        if (slot === 'ALL' || !timeSlotFilters.includes(slot)) return;
+      }
+      const identity = getPlayerIdentity(prop);
+      const code = identity.team;
+      if (code === '—') return;
+      const key = `${prop.league}:${code}`;
+      const stadium = prop.league === 'NFL' ? getNflStadium(code) : undefined;
+      const current = options.get(key);
+      options.set(key, {
+        key,
+        code,
+        label: stadium?.team ?? code,
+        count: (current?.count ?? 0) + 1,
+      });
+    });
+    return [...options.values()].sort((left, right) => left.code.localeCompare(right.code));
+  }, [evaluatedProps, leagueFilter, selectedDate, timeSlotFilters]);
+
   const rankedProps = useMemo(() => {
     const filtered = evaluatedProps.filter((p) => {
       // 1. Sport Filter Validation
@@ -1263,7 +1311,13 @@ export default function Home() {
         if (slot === 'ALL' || !timeSlotFilters.includes(slot)) return false;
       }
 
-      // 4. Search Query Filter
+      // 4. Team Filter
+      if (selectedTeamFilters.length > 0) {
+        const teamKey = `${p.league}:${getPlayerIdentity(p).team}`;
+        if (!selectedTeamFilters.includes(teamKey)) return false;
+      }
+
+      // 5. Search Query Filter
       if (searchQuery.trim() !== '') {
         const q = searchQuery.toLowerCase();
         return p.player.toLowerCase().includes(q) || p.team.toLowerCase().includes(q);
@@ -1271,7 +1325,7 @@ export default function Home() {
       if (matchupFilter.trim()) {
         const query = matchupFilter.toLowerCase().trim();
         const matchup = getMatchupDetails(p);
-        if (![matchup.opponent, matchup.venue, matchup.location]
+        if (![matchup.opponent, matchup.venue]
           .some((value) => value.toLowerCase().includes(query))) return false;
       }
       return true;
@@ -1303,8 +1357,8 @@ export default function Home() {
       return sortDirection === 'asc' ? result : -result;
     });
   }, [
-    evaluatedProps, leagueFilter, selectedDate, timeSlotFilters, searchQuery,
-    matchupFilter, sortColumn, sortDirection,
+    evaluatedProps, leagueFilter, selectedDate, timeSlotFilters, selectedTeamFilters,
+    searchQuery, matchupFilter, sortColumn, sortDirection,
   ]);
 
   const filteredProps = useMemo(
@@ -1497,7 +1551,11 @@ export default function Home() {
                     type="date"
                     title="Choose the Eastern-time slate date used by the table and sync."
                     value={selectedDate}
-                    onChange={(e) => setSelectedDate(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedDate(e.target.value);
+                      setSelectedTeamFilters([]);
+                      setShowTeamFilters(false);
+                    }}
                     className="bg-transparent text-slate-200 focus:outline-none"
                   />
                   <span className="text-[10px] font-semibold text-sky-300">
@@ -1516,11 +1574,78 @@ export default function Home() {
                     type="search"
                     value={matchupFilter}
                     onChange={(event) => setMatchupFilter(event.target.value)}
-                    placeholder="Filter opponent, venue, city, home/away"
+                    placeholder="Filter opponent, venue, city"
                     className="w-56 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-sky-500"
                     aria-label="Filter opponent and venue"
                   />
                 ) : null}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowTeamFilters((shown) => !shown)}
+                    aria-expanded={showTeamFilters}
+                    aria-controls="team-filter-menu"
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      selectedTeamFilters.length > 0
+                        ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-200'
+                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-900'
+                    }`}
+                  >
+                    <Sliders className="h-3.5 w-3.5" />
+                    Team Filter
+                    {selectedTeamFilters.length > 0 ? ` (${selectedTeamFilters.length})` : ''}
+                  </button>
+                  {showTeamFilters ? (
+                    <div
+                      id="team-filter-menu"
+                      className="absolute left-0 top-full z-50 mt-2 w-72 rounded-lg border border-slate-700 bg-slate-950 p-3 shadow-2xl"
+                    >
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <strong className="text-xs text-slate-100">Teams in selected slots</strong>
+                        {selectedTeamFilters.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTeamFilters([])}
+                            className="text-[10px] font-semibold text-sky-300 hover:text-sky-200"
+                          >
+                            Clear
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="max-h-64 space-y-1 overflow-y-auto">
+                        {availableTeamOptions.length === 0 ? (
+                          <p className="py-2 text-xs text-slate-500">No teams available for these slots.</p>
+                        ) : availableTeamOptions.map((option) => (
+                          <label
+                            key={option.key}
+                            className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-900"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedTeamFilters.includes(option.key)}
+                              onChange={() => setSelectedTeamFilters((current) =>
+                                current.includes(option.key)
+                                  ? current.filter((key) => key !== option.key)
+                                  : [...current, option.key]
+                              )}
+                              className="accent-emerald-500"
+                            />
+                            <span className="w-10 font-mono font-bold text-sky-300">{option.code}</span>
+                            <span className="min-w-0 flex-1 truncate" title={option.label}>{option.label}</span>
+                            <span className="text-[10px] text-slate-600">{option.count}</span>
+                          </label>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowTeamFilters(false)}
+                        className="mt-3 w-full rounded bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-700"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
 
                 <div
                   className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${
@@ -1582,9 +1707,13 @@ export default function Home() {
                         title={slot === 'ALL'
                           ? 'Include every kickoff time.'
                           : `Filter to the ${slot.toLowerCase()} time window in Eastern time. Hold Ctrl/Cmd to select multiple windows.`}
-                        onClick={(event) => setTimeSlotFilters((current) =>
-                          toggleTimeSlotSelection(current, slot, event.ctrlKey || event.metaKey)
-                        )}
+                        onClick={(event) => {
+                          setTimeSlotFilters((current) =>
+                            toggleTimeSlotSelection(current, slot, event.ctrlKey || event.metaKey)
+                          );
+                          setSelectedTeamFilters([]);
+                          setShowTeamFilters(false);
+                        }}
                         aria-pressed={isSelected}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                           isSelected ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
@@ -1828,15 +1957,18 @@ export default function Home() {
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    title="Optional comma-separated teams. Restricts syncs to matching games and reduces work and credits."
-                    value={ncaafTeamFilter}
-                    onChange={(event) => setNcaafTeamFilter(event.target.value)}
-                    placeholder={leagueFilter === 'NFL' ? 'Teams: BUF, KC' : 'Teams: Liberty, Utah'}
-                    className="w-44 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-emerald-500"
-                    aria-label="Teams to sync"
-                  />
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[10px] font-bold uppercase text-slate-500">Sync Scope</span>
+                    <input
+                      title="Optional comma-separated teams. Restricts provider syncs to matching games and reduces work and credits. This does not filter the displayed table."
+                      value={ncaafTeamFilter}
+                      onChange={(event) => setNcaafTeamFilter(event.target.value)}
+                      placeholder={leagueFilter === 'NFL' ? 'e.g. BUF, KC' : 'e.g. Liberty, Utah'}
+                      className="w-44 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-emerald-500"
+                      aria-label="Teams to sync"
+                    />
+                  </label>
                   {
                     <button
                       type="button"
@@ -2524,9 +2656,13 @@ export default function Home() {
                                   >
                                     {identity.team}
                                   </button>
-                                  {identity.isHome ? (
-                                    <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 text-[8px] font-bold tracking-wide text-emerald-300">
-                                      HOME
+                                  {identity.isHome != null ? (
+                                    <span className={`rounded border px-1 text-[8px] font-bold tracking-wide ${
+                                      identity.isHome
+                                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                        : 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                                    }`}>
+                                      {identity.isHome ? 'HOME' : 'AWAY'}
                                     </span>
                                   ) : null}
                                 </span>
@@ -2540,17 +2676,8 @@ export default function Home() {
                               const matchup = getMatchupDetails(prop);
                               return (
                                 <div className="max-w-40 text-[9px]">
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <span className="font-semibold text-slate-300">
-                                      {matchup.opponent}
-                                    </span>
-                                    <span className={`rounded border px-1 text-[8px] font-bold ${
-                                      matchup.location === 'HOME'
-                                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                        : 'border-slate-600/40 bg-slate-800 text-slate-400'
-                                    }`}>
-                                      {matchup.location}
-                                    </span>
+                                  <div className="font-semibold text-slate-300">
+                                    {matchup.opponent}
                                   </div>
                                   <div className="mt-0.5 truncate text-slate-500" title={matchup.venue}>
                                     {matchup.venue}

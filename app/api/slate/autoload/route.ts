@@ -40,6 +40,9 @@ interface CreditUsage {
   lastRequest: number;
 }
 
+const specialtyMarketKeys = NFL_SPECIALTY_MARKETS.map((market) => market.key);
+const specialtyMarketKeySet = new Set(specialtyMarketKeys);
+
 const marketDetails: Record<string, { propType: string; position: string }> = {
   player_pass_yds: { propType: 'Passing Yds', position: 'QB' },
   player_pass_tds: { propType: 'Passing TDs', position: 'QB' },
@@ -161,6 +164,7 @@ interface EspnAthlete {
 
 interface PlayerDetails {
   team: string;
+  teamName: string;
   position: string;
 }
 
@@ -168,8 +172,8 @@ async function getRosterDetails(
   league: string,
   date: string,
   events: OddsEvent[]
-): Promise<Map<string, PlayerDetails>> {
-  const details = new Map<string, PlayerDetails>();
+): Promise<Map<string, PlayerDetails[]>> {
+  const details = new Map<string, PlayerDetails[]>();
   const espnSport = league === 'NFL' ? 'football/nfl' : 'football/college-football';
   const dateKey = date.replaceAll('-', '');
   const scoreboardResponse = await fetch(
@@ -196,10 +200,14 @@ async function getRosterDetails(
     };
     for (const group of roster.athletes ?? []) {
       for (const athlete of group.items ?? []) {
-        details.set(normalizePlayerName(athlete.displayName), {
+        const key = normalizePlayerName(athlete.displayName);
+        const candidates = details.get(key) ?? [];
+        candidates.push({
           team: competitor.team.abbreviation || competitor.team.displayName,
+          teamName: competitor.team.displayName,
           position: athlete.position?.abbreviation || 'ATH',
         });
+        details.set(key, candidates);
       }
     }
   }));
@@ -260,6 +268,9 @@ export async function GET(request: Request) {
     }
 
     const playerMarkets = Object.keys(marketDetails).join(',');
+    const corePlayerMarkets = Object.keys(marketDetails)
+      .filter((key) => !specialtyMarketKeySet.has(key))
+      .join(',');
     const importedProps: Array<{
       externalId: string;
       player: string;
@@ -288,9 +299,9 @@ export async function GET(request: Request) {
     let lastRequestCredits = 0;
 
     for (const sport of getSportKeys(league)) {
-      const markets = sport.league === 'NFL'
-        ? `${playerMarkets},h2h,spreads,totals`
-        : playerMarkets;
+      const marketBatches = sport.league === 'NFL'
+        ? [`${corePlayerMarkets},h2h,spreads,totals`, specialtyMarketKeys.join(',')]
+        : [playerMarkets];
       const eventsResponse = await fetch(
         `https://api.the-odds-api.com/v4/sports/${sport.key}/events?apiKey=${encodeURIComponent(apiKey)}&dateFormat=iso`,
         { next: { revalidate: 60 } }
@@ -311,26 +322,39 @@ export async function GET(request: Request) {
       const rosterDetails = await getRosterDetails(sport.league, date, selectedEvents);
 
       for (const event of selectedEvents) {
-        const oddsResponse = await fetch(
-          `https://api.the-odds-api.com/v4/sports/${sport.key}/events/${event.id}/odds?apiKey=${encodeURIComponent(apiKey)}&regions=us&markets=${markets}&oddsFormat=american&dateFormat=iso`,
-          { next: { revalidate: 60 } }
-        );
-        if (!oddsResponse.ok) {
-          throw new Error(`Odds API market request failed with ${oddsResponse.status}`);
+        const eventOddsResponses: OddsEvent[] = [];
+        const specialtyWarnings: string[] = [];
+        for (const [batchIndex, markets] of marketBatches.entries()) {
+          const oddsResponse = await fetch(
+            `https://api.the-odds-api.com/v4/sports/${sport.key}/events/${event.id}/odds?apiKey=${encodeURIComponent(apiKey)}&regions=us&markets=${markets}&oddsFormat=american&dateFormat=iso`,
+            { next: { revalidate: 60 } }
+          );
+          if (!oddsResponse.ok) {
+            if (sport.league === 'NFL' && batchIndex === 1) {
+              specialtyWarnings.push(
+                `Specialty markets unavailable for ${event.away_team} at ${event.home_team} (${oddsResponse.status}).`
+              );
+              continue;
+            }
+            throw new Error(`Odds API market request failed with ${oddsResponse.status}`);
+          }
+          const oddsCredits = readCreditHeaders(oddsResponse);
+          creditsSpent += oddsCredits.spent;
+          creditsUsed = oddsCredits.used;
+          creditsRemaining = oddsCredits.remaining;
+          lastRequestCredits = oddsCredits.lastRequest;
+          eventOddsResponses.push(await oddsResponse.json() as OddsEvent);
         }
-        const oddsCredits = readCreditHeaders(oddsResponse);
-        creditsSpent += oddsCredits.spent;
-        creditsUsed = oddsCredits.used;
-        creditsRemaining = oddsCredits.remaining;
-        lastRequestCredits = oddsCredits.lastRequest;
 
-        const eventOdds = await oddsResponse.json() as OddsEvent;
+        const eventOdds = eventOddsResponses[0] ?? event;
         const liveMarket = sport.league === 'NFL'
           ? nflGameMarket(eventOdds)
           : { homeSpread: null, total: null, homeWinProbability: null };
-        const bookmakers = [...(eventOdds.bookmakers ?? [])].sort((left, right) =>
-          Number(right.key === 'fanduel') - Number(left.key === 'fanduel')
-        );
+        const bookmakers = eventOddsResponses
+          .flatMap((response) => response.bookmakers ?? [])
+          .sort((left, right) =>
+            Number(right.key === 'fanduel') - Number(left.key === 'fanduel')
+          );
         const playerMarkets = new Map<string, {
           details: { propType: string; position: string };
           outcome: OddsOutcome;
@@ -372,12 +396,26 @@ export async function GET(request: Request) {
           }
         }
 
+        if (specialtyWarnings.length > 0 && playerMarkets.size === 0) {
+          console.warn(specialtyWarnings.join(' '));
+        }
+
         for (const [
           marketPlayerKey,
           { details, outcome, bookmaker, bookmakerKeys, points, oppositeOdds },
         ] of playerMarkets) {
           const player = outcome.description as string;
-          const rosterPlayer = rosterDetails.get(normalizePlayerName(player));
+          const eventTeams = new Set([
+            normalizePlayerName(event.home_team),
+            normalizePlayerName(event.away_team),
+          ]);
+          const rosterCandidates = rosterDetails.get(normalizePlayerName(player)) ?? [];
+          const matchingCandidates = rosterCandidates.filter((candidate) =>
+            eventTeams.has(normalizePlayerName(candidate.teamName))
+          );
+          const rosterPlayer = matchingCandidates.length === 1
+            ? matchingCandidates[0]
+            : undefined;
           importedProps.push({
             externalId: `${event.id}:${marketPlayerKey}`,
             player,
@@ -499,11 +537,20 @@ export async function GET(request: Request) {
       )
     `;
     await persistSyncStatus({ slate: new Date().toISOString() });
+    const specialtyCount = importedProps.filter((prop) =>
+      /Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt|Tackles|Sacks|Defensive Interceptions/.test(prop.propType)
+    ).length;
 
     return NextResponse.json({
       success: true,
       count: importedProps.length,
-      message: `Loaded ${importedProps.length} current player props.`,
+      marketCoverage: Object.fromEntries(
+        Object.entries(Object.groupBy(importedProps, (prop) => prop.propType))
+          .map(([propType, props]) => [propType, props?.length ?? 0])
+      ),
+      message: specialtyCount > 0
+        ? `Loaded ${importedProps.length} current player props, including ${specialtyCount} kicker, punter, or defense rows.`
+        : `Loaded ${importedProps.length} current player props. No kicker, punter, or defense markets were published for this slate.`,
       credits: {
         credits_spent: creditsSpent,
         credits_used: creditsUsed,
