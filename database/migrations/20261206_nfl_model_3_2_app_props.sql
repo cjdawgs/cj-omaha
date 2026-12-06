@@ -4,6 +4,7 @@ ALTER TABLE app_props
   ADD COLUMN IF NOT EXISTS sport_type VARCHAR(16) NOT NULL DEFAULT 'ncaaf',
   ADD COLUMN IF NOT EXISTS game_date DATE,
   ADD COLUMN IF NOT EXISTS gsis_id VARCHAR(20),
+  ADD COLUMN IF NOT EXISTS espn_athlete_id VARCHAR(20),
   ADD COLUMN IF NOT EXISTS pfr_id VARCHAR(20),
   ADD COLUMN IF NOT EXISTS model_payload JSONB DEFAULT '{}'::jsonb NOT NULL;
 
@@ -25,10 +26,12 @@ BEGIN
     SELECT 1
     FROM pg_constraint
     WHERE conrelid = 'app_props'::regclass
-      AND conname = 'app_props_sport_type_check'
+      AND conname = 'chk_app_props_sport'
   ) THEN
     ALTER TABLE app_props
-      ADD CONSTRAINT app_props_sport_type_check
+      DROP CONSTRAINT IF EXISTS app_props_sport_type_check;
+    ALTER TABLE app_props
+      ADD CONSTRAINT chk_app_props_sport
       CHECK (sport_type IN ('nfl', 'ncaaf'));
   END IF;
 END
@@ -36,5 +39,8 @@ $$;
 
 CREATE INDEX IF NOT EXISTS app_props_sport_type_game_date_idx
   ON app_props (sport_type, game_date);
+CREATE INDEX IF NOT EXISTS idx_app_props_sport_active
+  ON app_props (sport_type, game_date);
+DROP INDEX IF EXISTS app_props_sport_type_game_date_idx;
 
 COMMIT;

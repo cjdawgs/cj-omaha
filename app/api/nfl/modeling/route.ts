@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { ingestNfl32 } from '@/lib/services/nfl-props-ingest';
+import { syncNfl32 } from '@/lib/nfl/ingest/sync-nfl-3-2';
 
 export const maxDuration = 300;
 
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    return NextResponse.json(await ingestNfl32(input as {
+    return NextResponse.json(await syncNfl32(input as {
       slateDate: string;
       season?: number;
       teamFilter?: string;

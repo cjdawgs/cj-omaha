@@ -5,6 +5,7 @@ export interface NflStadium {
   lon: number;
   isDome: boolean;
   altitudeFt: number;
+  surface: string;
   aliases: readonly string[];
 }
 
@@ -16,6 +17,7 @@ export const NFL_STADIUMS = {
     lon: -112.2626,
     isDome: true,
     altitudeFt: 1070,
+    surface: 'grass',
     aliases: ['ari', 'arizona', 'cardinals', 'arizona cardinals'],
   },
   ATL: {
@@ -25,6 +27,7 @@ export const NFL_STADIUMS = {
     lon: -84.4009,
     isDome: true,
     altitudeFt: 1050,
+    surface: 'turf',
     aliases: ['atl', 'atlanta', 'falcons', 'atlanta falcons'],
   },
   BAL: {
@@ -34,6 +37,7 @@ export const NFL_STADIUMS = {
     lon: -76.6227,
     isDome: false,
     altitudeFt: 20,
+    surface: 'turf',
     aliases: ['bal', 'baltimore', 'ravens', 'baltimore ravens'],
   },
   BUF: {
@@ -43,6 +47,7 @@ export const NFL_STADIUMS = {
     lon: -78.787,
     isDome: false,
     altitudeFt: 620,
+    surface: 'turf',
     aliases: ['buf', 'buffalo', 'bills', 'buffalo bills'],
   },
   CAR: {
@@ -52,6 +57,7 @@ export const NFL_STADIUMS = {
     lon: -80.853,
     isDome: false,
     altitudeFt: 750,
+    surface: 'turf',
     aliases: ['car', 'carolina', 'panthers', 'carolina panthers'],
   },
   CHI: {
@@ -61,6 +67,7 @@ export const NFL_STADIUMS = {
     lon: -87.6167,
     isDome: false,
     altitudeFt: 590,
+    surface: 'grass',
     aliases: ['chi', 'chicago', 'bears', 'chicago bears'],
   },
   CIN: {
@@ -70,6 +77,7 @@ export const NFL_STADIUMS = {
     lon: -84.5161,
     isDome: false,
     altitudeFt: 480,
+    surface: 'turf',
     aliases: ['cin', 'cincinnati', 'bengals', 'cincinnati bengals'],
   },
   CLE: {
@@ -79,6 +87,7 @@ export const NFL_STADIUMS = {
     lon: -81.6995,
     isDome: false,
     altitudeFt: 650,
+    surface: 'grass',
     aliases: ['cle', 'cleveland', 'browns', 'cleveland browns'],
   },
   DAL: {
@@ -88,6 +97,7 @@ export const NFL_STADIUMS = {
     lon: -97.0945,
     isDome: true,
     altitudeFt: 570,
+    surface: 'turf',
     aliases: ['dal', 'dallas', 'cowboys', 'dallas cowboys'],
   },
   DEN: {
@@ -97,6 +107,7 @@ export const NFL_STADIUMS = {
     lon: -105.02,
     isDome: false,
     altitudeFt: 5280,
+    surface: 'grass',
     aliases: ['den', 'denver', 'broncos', 'denver broncos'],
   },
   DET: {
@@ -106,6 +117,7 @@ export const NFL_STADIUMS = {
     lon: -83.0456,
     isDome: true,
     altitudeFt: 600,
+    surface: 'turf',
     aliases: ['det', 'detroit', 'lions', 'detroit lions'],
   },
   GB: {
@@ -115,6 +127,7 @@ export const NFL_STADIUMS = {
     lon: -88.0622,
     isDome: false,
     altitudeFt: 640,
+    surface: 'grass',
     aliases: ['gb', 'gnb', 'green bay', 'packers', 'green bay packers'],
   },
   HOU: {
@@ -124,6 +137,7 @@ export const NFL_STADIUMS = {
     lon: -95.4107,
     isDome: true,
     altitudeFt: 40,
+    surface: 'turf',
     aliases: ['hou', 'houston', 'texans', 'houston texans'],
   },
   IND: {
@@ -133,6 +147,7 @@ export const NFL_STADIUMS = {
     lon: -86.1639,
     isDome: true,
     altitudeFt: 715,
+    surface: 'turf',
     aliases: ['ind', 'indianapolis', 'colts', 'indianapolis colts'],
   },
   JAX: {
@@ -142,6 +157,7 @@ export const NFL_STADIUMS = {
     lon: -81.6373,
     isDome: false,
     altitudeFt: 20,
+    surface: 'grass',
     aliases: ['jax', 'jac', 'jacksonville', 'jaguars', 'jacksonville jaguars'],
   },
   KC: {
@@ -151,6 +167,7 @@ export const NFL_STADIUMS = {
     lon: -94.4839,
     isDome: false,
     altitudeFt: 910,
+    surface: 'grass',
     aliases: ['kc', 'kan', 'kansas city', 'chiefs', 'kansas city chiefs'],
   },
   LAC: {
@@ -160,6 +177,7 @@ export const NFL_STADIUMS = {
     lon: -118.3392,
     isDome: true,
     altitudeFt: 200,
+    surface: 'turf',
     aliases: ['lac', 'la chargers', 'los angeles chargers', 'chargers'],
   },
   LAR: {
@@ -169,6 +187,7 @@ export const NFL_STADIUMS = {
     lon: -118.3392,
     isDome: true,
     altitudeFt: 200,
+    surface: 'turf',
     aliases: ['lar', 'la', 'la rams', 'los angeles rams', 'rams'],
   },
   LV: {
@@ -178,6 +197,7 @@ export const NFL_STADIUMS = {
     lon: -115.183,
     isDome: true,
     altitudeFt: 2180,
+    surface: 'turf',
     aliases: ['lv', 'oak', 'las vegas', 'raiders', 'las vegas raiders'],
   },
   MIA: {
@@ -187,6 +207,7 @@ export const NFL_STADIUMS = {
     lon: -80.2389,
     isDome: false,
     altitudeFt: 15,
+    surface: 'grass',
     aliases: ['mia', 'miami', 'dolphins', 'miami dolphins'],
   },
   MIN: {
@@ -196,6 +217,7 @@ export const NFL_STADIUMS = {
     lon: -93.2578,
     isDome: true,
     altitudeFt: 830,
+    surface: 'turf',
     aliases: ['min', 'minnesota', 'vikings', 'minnesota vikings'],
   },
   NE: {
@@ -205,6 +227,7 @@ export const NFL_STADIUMS = {
     lon: -71.2643,
     isDome: false,
     altitudeFt: 130,
+    surface: 'turf',
     aliases: ['ne', 'nwe', 'new england', 'patriots', 'new england patriots'],
   },
   NO: {
@@ -214,6 +237,7 @@ export const NFL_STADIUMS = {
     lon: -90.0812,
     isDome: true,
     altitudeFt: 5,
+    surface: 'turf',
     aliases: ['no', 'nor', 'new orleans', 'saints', 'new orleans saints'],
   },
   NYG: {
@@ -223,6 +247,7 @@ export const NFL_STADIUMS = {
     lon: -74.0745,
     isDome: false,
     altitudeFt: 10,
+    surface: 'turf',
     aliases: ['nyg', 'new york giants', 'giants'],
   },
   NYJ: {
@@ -232,6 +257,7 @@ export const NFL_STADIUMS = {
     lon: -74.0745,
     isDome: false,
     altitudeFt: 10,
+    surface: 'turf',
     aliases: ['nyj', 'new york jets', 'jets'],
   },
   PHI: {
@@ -241,6 +267,7 @@ export const NFL_STADIUMS = {
     lon: -75.1675,
     isDome: false,
     altitudeFt: 40,
+    surface: 'grass',
     aliases: ['phi', 'philadelphia', 'eagles', 'philadelphia eagles'],
   },
   PIT: {
@@ -250,6 +277,7 @@ export const NFL_STADIUMS = {
     lon: -80.0158,
     isDome: false,
     altitudeFt: 740,
+    surface: 'grass',
     aliases: ['pit', 'pittsburgh', 'steelers', 'pittsburgh steelers'],
   },
   SEA: {
@@ -259,6 +287,7 @@ export const NFL_STADIUMS = {
     lon: -122.3316,
     isDome: false,
     altitudeFt: 20,
+    surface: 'turf',
     aliases: ['sea', 'seattle', 'seahawks', 'seattle seahawks'],
   },
   SF: {
@@ -268,6 +297,7 @@ export const NFL_STADIUMS = {
     lon: -121.9695,
     isDome: false,
     altitudeFt: 30,
+    surface: 'grass',
     aliases: ['sf', 'sfo', 'san francisco', '49ers', 'san francisco 49ers'],
   },
   TB: {
@@ -277,6 +307,7 @@ export const NFL_STADIUMS = {
     lon: -82.5033,
     isDome: false,
     altitudeFt: 45,
+    surface: 'grass',
     aliases: ['tb', 'tbb', 'tampa bay', 'buccaneers', 'tampa bay buccaneers'],
   },
   TEN: {
@@ -286,6 +317,7 @@ export const NFL_STADIUMS = {
     lon: -86.7713,
     isDome: false,
     altitudeFt: 500,
+    surface: 'grass',
     aliases: ['ten', 'tennessee', 'titans', 'tennessee titans'],
   },
   WAS: {
@@ -295,6 +327,7 @@ export const NFL_STADIUMS = {
     lon: -76.8645,
     isDome: false,
     altitudeFt: 280,
+    surface: 'grass',
     aliases: ['was', 'wsh', 'washington', 'commanders', 'washington commanders'],
   },
 } as const satisfies Record<string, NflStadium>;

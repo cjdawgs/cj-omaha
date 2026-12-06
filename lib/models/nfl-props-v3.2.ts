@@ -1,5 +1,6 @@
-export const NFL_MODEL_3_2_VERSION = 'NFL 3.2';
+import { NFL_32_VARIANCE } from '@/lib/nfl/models/calibration-constants';
 
+export const NFL_MODEL_3_2_VERSION = 'NFL 3.2';
 export const STATSBOMB_NFL_32_CALIBRATION = {
   pressureRate: {
     low: 1.04,
@@ -160,10 +161,7 @@ export function calculateNfl32Projection(input: Nfl32ProjectionInput): Nfl32Proj
   const weather = clamp(input.weather.weatherMultiplier, 0.75, 1.05);
   const projectedValue = baseline * rollingEpa * defense * usage * efficiency * weather;
   const baselineSpread = baseline * (
-    input.propType === 'Passing Yds' ? 0.3
-      : input.propType === 'Receiving Yds' ? 0.38
-        : input.propType === 'Rushing Yds' ? 0.42
-          : 0.48
+    NFL_32_VARIANCE[input.propType as keyof typeof NFL_32_VARIANCE] ?? 0.42
   );
   const sampleReliability = clamp(input.rolling.sampleSize / 4, 0.35, 1);
   const defenseReliability = clamp(input.defense.sampleSize / 4, 0.35, 1);

@@ -96,12 +96,6 @@ interface PropRecord {
       nextGenRouteEfficiency: number | null;
       sampleSize: number;
     };
-    defense: {
-      dropbackEpaAllowed: number | null;
-      rushEpaAllowed: number | null;
-      sampleSize: number;
-      opponent: string | null;
-    };
     weather: {
       windMph: number | null;
       gustsMph: number | null;
@@ -111,6 +105,24 @@ interface PropRecord {
       isDome: boolean;
       stadium: string;
     };
+    injury?: {
+      status: string;
+      note: string | null;
+      source?: 'nflverse' | 'ESPN';
+    } | null;
+    injuryVacuum?: {
+      boostPct: number;
+      affectedTeammates: Array<{ playerName: string; status: string }>;
+    };
+    defense: {
+      dropbackEpaAllowed: number | null;
+      rushEpaAllowed: number | null;
+      sampleSize: number;
+      opponent: string | null;
+      manCoverageRate?: number | null;
+      zoneCoverageRate?: number | null;
+      pressureRate?: number | null;
+    };
     projection: {
       projectedValue: number;
       stdDev: number;
@@ -119,6 +131,7 @@ interface PropRecord {
       confidenceTier: string;
       confidenceScore: number;
       expectedValue: number;
+      drivers: string[];
       weatherMultiplier: number;
       components: Array<{
         key: string;
@@ -233,6 +246,61 @@ const getConfidenceTier = (score: number) => {
   return { label: 'Pass', color: 'bg-slate-700/40 text-slate-400 border-slate-600/40' };
 };
 
+const getPropEvidenceLabel = (prop: PropRecord & {
+  missingGates?: string[];
+}) => {
+  if (prop.league === 'NFL') {
+    if (!prop.nflModel32) {
+      return `${prop.sportsbook} line${prop.bookmakers_count ? `; ${prop.bookmakers_count} books` : ''}; ${prop.roster_verified ? 'ESPN roster verified' : 'ESPN roster unverified'}; NFL 3.2 enrichment not loaded`;
+    }
+    return [
+      `${prop.nflModel32.rolling.sampleSize}-week nflverse sample`,
+      prop.roster_verified ? 'ESPN roster verified' : 'ESPN roster unverified',
+      prop.nflModel32.injury
+        ? `injury: ${prop.nflModel32.injury.status}`
+        : 'injury report clear/unavailable',
+      (prop.nflModel32.injuryVacuum?.boostPct ?? 0) > 0
+        ? `vacuum boost +${prop.nflModel32.injuryVacuum?.boostPct}%`
+        : null,
+      prop.nflModel32.defense.opponent ? `defense: ${prop.nflModel32.defense.opponent}` : 'opponent defense unavailable',
+      prop.nflModel32.weather.isDome
+        ? 'dome'
+        : `outdoor weather ${Math.round((prop.nflModel32.weather.weatherMultiplier - 1) * 100)}%`,
+    ].join('; ');
+  }
+  return [
+    prop.bookmakers_count
+      ? `${prop.bookmakers_count}-book line${prop.consensus_line != null ? `; consensus ${prop.consensus_line}` : ''}`
+      : `${prop.sportsbook} line`,
+    prop.roster_verified ? 'roster verified' : 'roster unverified',
+    prop.injuryStatus ? `injury: ${prop.injuryStatus}` : 'injury feed clear/no report',
+    prop.seasonStats?.length ? `${prop.seasonStats.length} CFBD metrics` : null,
+    prop.gameContext?.opponent ? `vs ${prop.gameContext.opponent}` : null,
+    prop.missingGates?.length
+      ? `needs ${prop.missingGates.join(', ')}`
+      : 'all required inputs verified',
+  ].filter(Boolean).join('; ');
+};
+
+const getPropSourceLabel = (prop: PropRecord) => {
+  if (prop.league === 'NFL') {
+    return [
+      'The Odds API',
+      prop.roster_verified ? 'ESPN roster' : null,
+      prop.nflModel32?.injury?.source === 'ESPN' ? 'ESPN injuries' : null,
+      prop.nflModel32 ? 'nflverse' : null,
+      prop.nflModel32 ? 'Open-Meteo' : null,
+    ].filter(Boolean).join(' + ');
+  }
+  return prop.source === 'odds_api'
+    ? [
+        'The Odds API',
+        prop.seasonStats?.length ? 'CFBD' : null,
+        prop.roster_verified || prop.injuryStatus ? 'ESPN' : null,
+      ].filter(Boolean).join(' + ')
+    : 'Manual / clipboard';
+};
+
 export default function Home() {
   const [propsData, setPropsData] = useState<PropRecord[]>([]);
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -303,7 +371,6 @@ export default function Home() {
       setImportStatus('Automatic clipboard reading is blocked by the browser. Focus this box and press Ctrl/Cmd+V; no permission prompt is required.');
     }
   };
-
   const loadImportedProp = () => {
     const imported = parseImportedProps(clipboardText);
     if (imported.length === 0) {
@@ -963,8 +1030,8 @@ export default function Home() {
                   })}
                 </div>
 
-                {/* Top Ranking Limit Selector */}
-                <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                {/* Recent-form window is specific to NCAAF 3.2. */}
+                {leagueFilter !== 'NFL' && <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
                   <span className="px-2 text-slate-400 font-semibold">Form:</span>
                   {([3, 5, 10] as const).map((window) => (
                     <button
@@ -981,7 +1048,7 @@ export default function Home() {
                       Last {window}
                     </button>
                   ))}
-                </div>
+                </div>}
 
                 {/* Top Ranking Limit Selector */}
                 <div className="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 text-xs">
@@ -1066,7 +1133,7 @@ export default function Home() {
                     role="status"
                   >
                     <strong>Credit protection active:</strong>
-                    {' '}Odds and CFBD retrieval buttons are disabled.
+                    {' '}Paid retrieval buttons are disabled for the selected sport.
                     <span className="text-amber-100/80">
                       Existing Neon data, exports, filters, and model calculations remain available.
                       This mode expires after 12 hours and does not carry into a new browser tab session.
@@ -1076,21 +1143,27 @@ export default function Home() {
                 {(
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                     <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
-                      <strong className="text-slate-200">Odds API:</strong>
+                      <strong className="text-slate-200">Odds API ({leagueFilter === 'NFL' ? 'NFL' : leagueFilter === 'NCAA' ? 'NCAAF' : 'NFL + NCAAF'}):</strong>
                       {ncaafSummary?.provider_usage.odds.requests ?? 0} req · {ncaafSummary?.provider_usage.odds.records ?? 0} rows ·
                       {' '}{feedCredits?.credits_used ?? '—'} used · {feedCredits?.credits_remaining ?? '—'} left ·
                       {' '}last {feedCredits?.credits_spent ?? '—'} credits / call {feedCredits?.last_request_credits ?? '—'}
                       {isDevTestMode && <span className="ml-1 text-amber-300 font-bold">PROTECTED</span>}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                    {leagueFilter !== 'NFL' && <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
                       <strong className="text-slate-200">CFBD:</strong>
                       {ncaafSummary?.provider_usage.cfbd.requests ?? 0} req · {ncaafSummary?.provider_usage.cfbd.records ?? 0} rows
                       {isDevTestMode && <span className="ml-1 text-amber-300 font-bold">PROTECTED</span>}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                    </span>}
+                    {leagueFilter !== 'NFL' && <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
                       <strong className="text-slate-200">ESPN:</strong>
                       {ncaafSummary?.provider_usage.espn.requests ?? 0} req · {ncaafSummary?.provider_usage.espn.records ?? 0} rows
-                    </span>
+                    </span>}
+                    {leagueFilter === 'NFL' && (
+                      <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-blue-500/20 rounded-lg px-3 py-1.5">
+                        <strong className="text-blue-200">NFL 3.2 sources:</strong>
+                        nflverse + ESPN roster + Open-Meteo
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -1099,24 +1172,26 @@ export default function Home() {
                     title="Optional comma-separated teams. Restricts syncs to matching games and reduces work and credits."
                     value={ncaafTeamFilter}
                     onChange={(event) => setNcaafTeamFilter(event.target.value)}
-                    placeholder="Teams: Liberty, Utah"
+                    placeholder={leagueFilter === 'NFL' ? 'Teams: BUF, KC' : 'Teams: Liberty, Utah'}
                     className="w-44 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-emerald-500"
                     aria-label="Teams to sync"
                   />
-                  <button
-                    type="button"
-                    title={isDevTestMode
-                      ? 'Disabled in DEV / Test Mode to protect Odds and CFBD credits.'
-                      : 'Sync props, season stats, and injuries for the selected team/date/form scope.'}
-                    disabled={isSyncingNcaaf || isDevTestMode}
-                    onClick={syncNcaafData}
-                    aria-busy={isSyncingNcaaf}
-                    className={`bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
-                      isSyncingNcaaf ? 'animate-pulse ring-2 ring-emerald-200' : ''
-                    }`}
-                  >
-                    {isSyncingNcaaf ? 'Syncing…' : 'Sync NCAAF Data'}
-                  </button>
+                  {leagueFilter !== 'NFL' && (
+                    <button
+                      type="button"
+                      title={isDevTestMode
+                        ? 'Disabled in DEV / Test Mode to protect Odds and CFBD credits.'
+                        : 'Sync props, season stats, and injuries for the selected team/date/form scope.'}
+                      disabled={isSyncingNcaaf || isDevTestMode}
+                      onClick={syncNcaafData}
+                      aria-busy={isSyncingNcaaf}
+                      className={`bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                        isSyncingNcaaf ? 'animate-pulse ring-2 ring-emerald-200' : ''
+                      }`}
+                    >
+                      {isSyncingNcaaf ? 'Syncing…' : 'Sync NCAAF Data'}
+                    </button>
+                  )}
                   {leagueFilter !== 'NCAA' && (
                     <button
                       type="button"
@@ -1133,7 +1208,7 @@ export default function Home() {
                       {isSyncingNfl32 ? 'Building NFL 3.2…' : 'Sync NFL 3.2'}
                     </button>
                   )}
-                  <button
+                  {leagueFilter !== 'NFL' && <button
                     type="button"
                     title={isDevTestMode
                       ? 'Disabled in DEV / Test Mode to protect Odds and CFBD credits.'
@@ -1146,8 +1221,8 @@ export default function Home() {
                     }`}
                   >
                     {modelingSyncMode === 'quick' ? 'Quick syncing…' : 'Quick Sync'}
-                  </button>
-                  <button
+                  </button>}
+                  {leagueFilter !== 'NFL' && <button
                     type="button"
                     title={isDevTestMode
                       ? 'Disabled in DEV / Test Mode to protect CFBD credits.'
@@ -1160,43 +1235,43 @@ export default function Home() {
                     }`}
                   >
                     {modelingSyncMode === 'full' ? 'Full syncing…' : 'Full Modeling Sync'}
-                  </button>
-                  <a
+                  </button>}
+                  {leagueFilter !== 'NFL' && <a
                     href="/api/ncaaf/export"
                     title="Download the enriched player-prop, injury, and season-stat table as CSV."
                     className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
                   >
                     Download CSV
-                  </a>
-                  <a
+                  </a>}
+                  {leagueFilter !== 'NFL' && <a
                     href="/api/ncaaf/modeling.csv"
                     title="Download the complete provenance-prefixed modeling feature matrix as CSV."
                     className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
                   >
                     Download Modeling CSV
-                  </a>
-                  <a
+                  </a>}
+                  {leagueFilter !== 'NFL' && <a
                     href="/api/ncaaf/data-dictionary.csv"
                     title="Download definitions, source endpoints, categories, descriptions, and units for every modeling column."
                     className="text-slate-400 hover:text-slate-200 text-[11px] underline"
                   >
                     Data dictionary CSV
-                  </a>
-                  <button
+                  </a>}
+                  {leagueFilter !== 'NFL' && <button
                     type="button"
                     title="Show or hide the in-app source registry, endpoint lineage, categories, descriptions, and units."
                     onClick={() => setShowDataLegend((value) => !value)}
                     className="text-sky-300 hover:text-sky-200 text-[11px] font-semibold"
                   >
                     {showDataLegend ? 'Hide' : 'Show'} Data Sources & Column Legend
-                  </button>
+                  </button>}
                 </div>
-                {ncaafSummary?.warnings.length ? (
+                {leagueFilter !== 'NFL' && ncaafSummary?.warnings.length ? (
                   <span className="text-[11px] text-amber-300 max-w-md" role="status">
                     {ncaafSummary.warnings.join(' ')}
                   </span>
                 ) : null}
-                {modelingSummary ? (
+                {leagueFilter !== 'NFL' && modelingSummary ? (
                   <span className="text-[11px] text-slate-300 max-w-md">
                     {modelingSummary.mode.toUpperCase()} modeling: {modelingSummary.teams} teams ·
                     {' '}{modelingSummary.environments} games · {modelingSummary.players} players ·
@@ -1204,7 +1279,7 @@ export default function Home() {
                     {modelingSummary.warnings.length ? ` Warnings: ${modelingSummary.warnings.join(' ')}` : ''}
                   </span>
                 ) : null}
-                {nfl32Summary ? (
+                {leagueFilter !== 'NCAA' && nfl32Summary ? (
                   <span className="text-[11px] text-blue-200 max-w-xl" role="status">
                     NFL 3.2: {nfl32Summary.props_updated}/{nfl32Summary.props_considered} props updated ·
                     {' '}{nfl32Summary.players_matched} players matched · {nfl32Summary.weather_requests} weather
@@ -1212,7 +1287,7 @@ export default function Home() {
                     {nfl32Summary.warnings.length ? ` Warnings: ${nfl32Summary.warnings.join(' ')}` : ''}
                   </span>
                 ) : null}
-                {showDataLegend ? (
+                {leagueFilter !== 'NFL' && showDataLegend ? (
                   <details open className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3">
                     <summary className="text-xs font-bold text-slate-200 cursor-pointer">
                       Data Sources & Column Legend ({dataDictionary.length} fields)
@@ -1388,8 +1463,20 @@ export default function Home() {
                   <tr className="border-b border-slate-800 bg-slate-950 text-[10px] font-bold uppercase tracking-wider">
                     <th colSpan={2} className="px-4 py-2 text-slate-500">Evaluation</th>
                     <th colSpan={2} className="px-4 py-2 text-emerald-300">Market Lines [ODDS]</th>
-                    <th colSpan={2} className="px-4 py-2 text-violet-300">Model Edge [CFBD / SDV / CALC]</th>
-                    <th colSpan={3} className="px-4 py-2 text-sky-300">Status & Provenance [ESPN / ODDS / CFBD]</th>
+                    <th colSpan={2} className="px-4 py-2 text-violet-300">
+                      {leagueFilter === 'NFL'
+                        ? 'Model Edge [NFLVERSE / CALC]'
+                        : leagueFilter === 'NCAA'
+                          ? 'Model Edge [CFBD / SDV / CALC]'
+                          : 'Model Edge [SPORT-SPECIFIC SOURCES]'}
+                    </th>
+                    <th colSpan={3} className="px-4 py-2 text-sky-300">
+                      {leagueFilter === 'NFL'
+                        ? 'Status & Provenance [ODDS / NFLVERSE / OPEN-METEO]'
+                        : leagueFilter === 'NCAA'
+                          ? 'Status & Provenance [ESPN / ODDS / CFBD]'
+                          : 'Status & Provenance [SPORT-SPECIFIC SOURCES]'}
+                    </th>
                   </tr>
                   <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] font-bold text-slate-400 uppercase">
                       <th className="py-3.5 px-4">Rank</th>
@@ -1402,7 +1489,13 @@ export default function Home() {
                       >
                         Direction / win condition
                       </th>
-                      <th className="py-3.5 px-4">Model 3.2</th>
+                      <th className="py-3.5 px-4">
+                        {leagueFilter === 'NFL'
+                          ? 'NFL Model 3.2'
+                          : leagueFilter === 'NCAA'
+                            ? 'NCAAF Model 3.2'
+                            : 'Sport Model 3.2'}
+                      </th>
                       <th className="py-3.5 px-4">Evidence</th>
                       <th className="py-3.5 px-4">Sportsbook</th>
                       <th className="py-3.5 px-4">Data source</th>
@@ -1583,6 +1676,35 @@ export default function Home() {
                                       ? `Dome · ${prop.nflModel32.weather.stadium}`
                                       : `Outdoor impact ${Math.round((prop.nflModel32.weather.weatherMultiplier - 1) * 100)}%`}
                                   </span>
+                                  {prop.nflModel32.injury && (
+                                    <span
+                                      className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[9px] font-semibold text-amber-200"
+                                      title={prop.nflModel32.injury.note ?? 'NFL injury report'}
+                                    >
+                                      Injury: {prop.nflModel32.injury.status}
+                                    </span>
+                                  )}
+                                  {(prop.nflModel32.injuryVacuum?.boostPct ?? 0) > 0 && (
+                                    <span className="inline-flex rounded-full border border-fuchsia-500/30 bg-fuchsia-500/10 px-2 py-0.5 text-[9px] font-semibold text-fuchsia-200">
+                                      +{prop.nflModel32.injuryVacuum?.boostPct}% injury vacuum
+                                    </span>
+                                  )}
+                                  <span className="block text-[9px] text-violet-200">
+                                    vs {prop.nflModel32.defense.opponent ?? 'opponent'}
+                                    {' · '}{prop.nflModel32.defense.manCoverageRate == null
+                                      ? 'coverage unavailable'
+                                      : `${Math.round(prop.nflModel32.defense.manCoverageRate * 100)}% man`}
+                                  </span>
+                                  {prop.nflModel32.projection.drivers?.length ? (
+                                    <details className="text-[9px] text-slate-400">
+                                      <summary className="cursor-help text-slate-300">Why NFL 3.2?</summary>
+                                      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                                        {prop.nflModel32.projection.drivers.map((driver) => (
+                                          <li key={driver}>{driver}</li>
+                                        ))}
+                                      </ul>
+                                    </details>
+                                  ) : null}
                                 </>
                               ) : (
                                 <span className="block rounded-lg border border-blue-500/20 bg-blue-500/5 px-2.5 py-2 text-[10px] text-blue-200">
@@ -1598,33 +1720,14 @@ export default function Home() {
                         </td>
                           <td className="py-3.5 px-4">
                             <span className="text-slate-300">
-                              {prop.nflModel32
-                                ? `${prop.nflModel32.rolling.sampleSize}-week sample; `
-                                : ''}
-                              {prop.bookmakers_count
-                                ? `${prop.bookmakers_count}-book line${prop.consensus_line != null ? `; consensus ${prop.consensus_line}` : ''}; `
-                                : `${prop.sportsbook} line; `}
-                              {prop.roster_verified ? 'roster verified; ' : 'roster unverified; '}
-                              {prop.injuryStatus ? `injury: ${prop.injuryStatus}; ` : 'injury feed clear/no report; '}
-                              {prop.seasonStats?.length ? `${prop.seasonStats.length} CFBD metrics; ` : ''}
-                              {prop.gameContext?.opponent ? `vs ${prop.gameContext.opponent}; ` : ''}
-                              {prop.missingGates?.length
-                                ? `needs ${prop.missingGates.join(', ')}`
-                                : 'all required inputs verified'}
+                              {getPropEvidenceLabel(prop)}
                             </span>
                           </td>
                           <td className="py-3.5 px-4 text-slate-300">
                             {prop.sportsbook || 'Not verified'}
                           </td>
                           <td className="py-3.5 px-4 text-slate-300">
-                            {prop.source === 'odds_api'
-                              ? [
-                                  'The Odds API',
-                                  prop.nflModel32 ? 'nflverse' : prop.seasonStats?.length ? 'CFBD' : null,
-                                  prop.nflModel32 ? 'Open-Meteo' : null,
-                                  prop.roster_verified || prop.injuryStatus ? 'ESPN' : null,
-                                ].filter(Boolean).join(' + ')
-                              : 'Manual / clipboard'}
+                            {getPropSourceLabel(prop)}
                           </td>
                       </tr>
                     ))

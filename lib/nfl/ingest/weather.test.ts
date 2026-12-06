@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   calculateWeatherMultiplier,
   summarizeThreeHourWeather,
-} from './nfl-props-ingest';
+} from '@/lib/services/nfl-props-ingest';
 
 test('calculates a stronger passing weather penalty outdoors', () => {
   const weather = {

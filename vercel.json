@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/cron/nfl-3-2",
+      "schedule": "0 14 * * *"
+    }
+  ]
+}
