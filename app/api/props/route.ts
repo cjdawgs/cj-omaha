@@ -303,6 +303,9 @@ export async function GET(request: Request) {
               ELSE game.home_team
             END,
             'team', player_team.team,
+            'homeTeam', game.home_team,
+            'awayTeam', game.away_team,
+            'isHome', game.home_team = player_team.team,
             'venue', game.venue,
             'indoor', game.indoor,
             'neutralSite', game.neutral_site,

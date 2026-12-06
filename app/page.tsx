@@ -57,6 +57,9 @@ interface PropRecord {
   gameContext?: {
     opponent: string;
     team: string;
+    homeTeam?: string;
+    awayTeam?: string;
+    isHome?: boolean;
     venue: string | null;
     indoor: boolean | null;
     neutralSite: boolean | null;
@@ -100,6 +103,15 @@ interface PropRecord {
         reason: string;
       }>;
     };
+    identity?: {
+      team: string | null;
+    } | null;
+    gameContext?: {
+      opponent: string | null;
+      isHome: boolean;
+      homeTeam: string | null;
+      awayTeam: string | null;
+    } | null;
     gsisId: string | null;
     pfrId: string | null;
     rolling: {
@@ -325,6 +337,18 @@ const NFL_SOURCE_LABELS: Record<string, string> = {
   odds_api_espn_scoreboard: 'Odds API + ESPN scoreboard',
 };
 
+const NFL_SOURCE_ABBREVIATIONS: Record<string, string> = {
+  nflverse_stats_player: 'NV-P',
+  nflverse_snap_counts: 'SNAP',
+  nflverse_ngs: 'NGS',
+  nflverse_team_stats: 'NV-T',
+  nflverse_schedules: 'SCH',
+  nflverse_identity_bridge: 'ID',
+  nflverse_injuries_espn: 'INJ',
+  open_meteo: 'WX',
+  odds_api_espn_scoreboard: 'ODDS/ESPN',
+};
+
 const getNflSourceDetails = (
   dataSources: NonNullable<PropRecord['nflModel32']>['dataSources'],
 ) => {
@@ -350,26 +374,34 @@ type DisplayPropRecord = Omit<PropRecord, 'direction'> & {
   missingGates?: string[];
 };
 
+const getPlayerMatchup = (prop: DisplayPropRecord) => {
+  const team = prop.league === 'NFL'
+    ? prop.nflModel32?.gameContext?.homeTeam === prop.team
+      || prop.nflModel32?.gameContext?.awayTeam === prop.team
+      ? prop.team
+      : prop.nflModel32?.identity?.team ?? prop.team
+    : prop.gameContext?.team ?? prop.team;
+  const nflContext = prop.nflModel32?.gameContext;
+  const opponent = prop.league === 'NFL'
+    ? nflContext?.opponent ?? prop.gameContext?.opponent ?? null
+    : prop.gameContext?.opponent ?? null;
+  const isHome = prop.league === 'NFL'
+    ? nflContext?.isHome ?? null
+    : prop.gameContext?.isHome ?? null;
+  return { team, opponent, isHome };
+};
+
 const getPropEvidenceLabel = (prop: DisplayPropRecord) => {
   if (prop.league === 'NFL') {
     if (!prop.nflModel32) {
       return `${prop.sportsbook} line${prop.bookmakers_count ? `; ${prop.bookmakers_count} books` : ''}; ${prop.roster_verified ? 'ESPN roster verified' : 'ESPN roster unverified'}; NFL 3.2 enrichment not loaded`;
     }
     return [
-      `${prop.nflModel32.projection.confidenceScore}/100 ${prop.nflModel32.projection.confidenceTier}`,
-      `${prop.nflModel32.rolling.sampleSize}-week nflverse sample`,
-      `${prop.nflModel32.dataSources?.sourcesLoaded.length ?? 0}/9 active data sources`,
-      prop.roster_verified ? 'ESPN roster verified' : 'ESPN roster unverified',
-      prop.nflModel32.injury
-        ? `injury: ${prop.nflModel32.injury.status}`
-        : 'injury report clear/unavailable',
-      (prop.nflModel32.injuryVacuum?.boostPct ?? 0) > 0
-        ? `vacuum boost +${prop.nflModel32.injuryVacuum?.boostPct}%`
-        : null,
-      prop.nflModel32.defense.opponent ? `defense: ${prop.nflModel32.defense.opponent}` : 'opponent defense unavailable',
-      prop.nflModel32.weather.isDome
-        ? 'dome'
-        : `outdoor weather ${Math.round((prop.nflModel32.weather.weatherMultiplier - 1) * 100)}%`,
+      `${prop.nflModel32.rolling.sampleSize}-game`,
+      `${prop.nflModel32.dataSources?.sourcesLoaded.length ?? 0}/9 active`,
+      `${prop.nflModel32.projection.projectedValue} proj`,
+      `${prop.nflModel32.projection.edgePct > 0 ? '+' : ''}${prop.nflModel32.projection.edgePct}% edge`,
+      `${prop.nflModel32.projection.winProbability}% win`,
     ].join('; ');
   }
   return [
@@ -388,13 +420,10 @@ const getPropEvidenceLabel = (prop: DisplayPropRecord) => {
 
 const getPropSourceLabel = (prop: DisplayPropRecord) => {
   if (prop.league === 'NFL') {
-    return [
-      'The Odds API',
-      prop.roster_verified ? 'ESPN roster' : null,
-      prop.nflModel32?.injury?.source === 'ESPN' ? 'ESPN injuries' : null,
-      prop.nflModel32 ? 'nflverse' : null,
-      prop.nflModel32 ? 'Open-Meteo' : null,
-    ].filter(Boolean).join(' + ');
+    const active = prop.nflModel32?.dataSources?.sourcesLoaded ?? [];
+    return active.length
+      ? active.map((source) => NFL_SOURCE_ABBREVIATIONS[source] ?? source).join(' · ')
+      : 'UNENRICHED';
   }
   return prop.source === 'odds_api'
     ? [
@@ -879,13 +908,26 @@ export default function Home() {
             edgePct: nflProjection.edgePct,
             projection: nflProjection.projectedValue,
             missingGates: [],
-            componentDetails: prop.nflModel32?.projection.components.map((component) => ({
-              key: component.key,
-              value: component.value == null ? null : Math.round(component.value * 100),
-              weight: component.weight,
-              points: component.contribution,
-              status: component.value == null ? 'missing' as const : 'evaluated' as const,
-            })) ?? [],
+            componentDetails: [
+              {
+                key: 'data completeness',
+                value: Math.round(
+                  ((nflProjection.dataCompletenessScore ?? 0) / 40) * 100
+                ),
+                weight: 40,
+                points: nflProjection.dataCompletenessScore ?? 0,
+                status: 'evaluated' as const,
+              },
+              {
+                key: 'signal alignment',
+                value: Math.round(
+                  ((nflProjection.signalAlignmentScore ?? 0) / 60) * 100
+                ),
+                weight: 60,
+                points: nflProjection.signalAlignmentScore ?? 0,
+                status: 'evaluated' as const,
+              },
+            ],
           }
         : prop.league === 'NFL'
           ? {
@@ -1875,14 +1917,14 @@ export default function Home() {
                             <span className="cursor-help border-b border-dotted border-slate-600">
                               {index + 1}
                             </span>
-                            <span className="pointer-events-none absolute left-2 top-8 z-50 hidden group-hover:block w-[420px] rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl">
+                            <span className="pointer-events-none absolute left-2 top-8 z-50 hidden group-hover:block w-[560px] rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl">
                               <strong className="text-slate-100">
                                 Rank #{index + 1} · {prop.league === 'NFL' ? NFL_MODEL_3_2_VERSION : NCAA_MODEL_3_2_VERSION}
                                 {' '}{prop.modelScore}/100
                               </strong>
                               <span className="block mt-1 text-slate-400">
                                 Ranked against {rankedProps.length} rows after sport, date, slot, and search filters.
-                                Each point below is that input&apos;s contribution to the 100-point total.
+                                The expanded details below explain the score and projection inputs.
                               </span>
                               <span className="grid grid-cols-2 gap-x-4 gap-y-1 mt-2">
                                 {prop.componentDetails.map((component) => (
@@ -1900,13 +1942,69 @@ export default function Home() {
                                 <span className="block mt-2 border-t border-slate-800 pt-2">
                                   <strong className="text-slate-100">NFL 3.2 evidence:</strong>
                                   <span className="block mt-1 text-slate-400">
-                                    {prop.nflModel32.rolling.sampleSize}-game nflverse sample ·
+                                    Projection {prop.nflModel32.projection.projectedValue} vs{' '}
+                                    line {prop.sportsbookLine} ·
+                                    {' '}{prop.nflModel32.projection.edgePct > 0 ? '+' : ''}
+                                    {prop.nflModel32.projection.edgePct}% edge ·
+                                    {' '}{prop.nflModel32.projection.winProbability}% win ·
+                                    {' '}{prop.nflModel32.projection.expectedValue > 0 ? '+' : ''}
+                                    {prop.nflModel32.projection.expectedValue} EV
+                                  </span>
+                                  <span className="block mt-1 text-slate-400">
+                                    Confidence {prop.nflModel32.projection.dataCompletenessScore ?? 0}/40
+                                    {' '}completeness +{' '}
+                                    {prop.nflModel32.projection.signalAlignmentScore ?? 0}/60 signal alignment
+                                  </span>
+                                  <span className="block mt-1 text-slate-400">
+                                    {prop.nflModel32.rolling.sampleSize}-game sample ·
                                     {' '}{prop.nflModel32.rolling.snapShare == null
                                       ? 'snap share unavailable'
                                       : `${Math.round(prop.nflModel32.rolling.snapShare * 100)}% snap share`}
                                     {' · '}EPA/play {prop.nflModel32.rolling.epaPerPlay?.toFixed(2) ?? 'unavailable'}
                                     {' · '}opponent {prop.nflModel32.defense.opponent ?? 'unavailable'}
                                   </span>
+                                  <span className="block mt-1 text-slate-400">
+                                    {prop.nflModel32.weather.isDome
+                                      ? `Dome: ${prop.nflModel32.weather.stadium}`
+                                      : `Weather ${prop.nflModel32.weather.stadium}: ${prop.nflModel32.weather.windMph ?? '—'} mph wind, ${prop.nflModel32.weather.gustsMph ?? '—'} gusts, ${prop.nflModel32.weather.precipMm ?? '—'} mm precip`}
+                                    {' · '}{prop.nflModel32.injuryVacuum?.boostPct
+                                      ? `+${prop.nflModel32.injuryVacuum.boostPct}% injury vacuum`
+                                      : 'no injury vacuum'}
+                                  </span>
+                                  <span className="block mt-2 font-semibold text-slate-100">Nine-source audit:</span>
+                                  <span className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1">
+                                    {getNflSourceDetails(prop.nflModel32.dataSources).map((source) => (
+                                      <span
+                                        key={source.id}
+                                        className={
+                                          source.status === 'active'
+                                            ? 'text-emerald-300'
+                                            : source.status === 'feed_loaded_no_player_match'
+                                              ? 'text-sky-300'
+                                              : source.status === 'not_applicable'
+                                                ? 'text-amber-300'
+                                                : 'text-red-300'
+                                        }
+                                      >
+                                        {NFL_SOURCE_ABBREVIATIONS[source.id]} · {
+                                          source.status === 'active'
+                                            ? 'active'
+                                            : source.status === 'feed_loaded_no_player_match'
+                                              ? 'healthy/no player row'
+                                              : source.status === 'not_applicable'
+                                                ? 'not applicable'
+                                                : source.status === 'pending_detail'
+                                                  ? 'refresh needed'
+                                                  : 'unavailable'
+                                        }
+                                      </span>
+                                    ))}
+                                  </span>
+                                  {prop.nflModel32.projection.drivers.length ? (
+                                    <span className="block mt-2 text-slate-400">
+                                      Drivers: {prop.nflModel32.projection.drivers.join(' · ')}
+                                    </span>
+                                  ) : null}
                                 </span>
                               ) : null}
                               {prop.seasonStats?.length ? (
@@ -1971,7 +2069,33 @@ export default function Home() {
                                 : `Actual ${prop.actualStatValue} · ${prop.resultStatus.toUpperCase()}`}
                             </span>
                           )}
-                          <span>{prop.player} ({prop.team})</span>
+                          {(() => {
+                            const matchup = getPlayerMatchup(prop);
+                            return (
+                              <>
+                                <span className="block">
+                                  {prop.player}
+                                  <span className="ml-1 text-[9px] font-semibold text-slate-500">
+                                    ({prop.position ?? 'ATH'})
+                                  </span>
+                                </span>
+                                <span className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] font-medium text-slate-500">
+                                  <span className="text-slate-400">{matchup.team}</span>
+                                  {matchup.opponent ? (
+                                    <>
+                                      <span>vs</span>
+                                      <span>{matchup.opponent}</span>
+                                    </>
+                                  ) : null}
+                                  {matchup.isHome ? (
+                                    <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 text-[8px] font-bold tracking-wide text-emerald-300">
+                                      HOME
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="py-3.5 px-4 text-slate-300">{prop.propType}</td>
                         <td className="py-3.5 px-4 text-slate-200">
@@ -1995,148 +2119,9 @@ export default function Home() {
                           </td>
                         <td className="py-3.5 px-4">
                           {prop.league === 'NFL' ? (
-                            <div className="space-y-1.5">
-                              <span className="inline-flex rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[9px] font-bold tracking-wider text-blue-300">
-                                {NFL_MODEL_3_2_VERSION}
-                              </span>
-                              {prop.nflModel32 ? (
-                                <>
-                                  <span className={`block w-fit px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
-                                    {prop.modelScore}/100 • {prop.tierInfo.label}
-                                  </span>
-                                  <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-1.5 text-[9px]">
-                                    <div className="flex flex-wrap gap-x-2 text-slate-300">
-                                      <span>Completeness <strong className="text-white">
-                                        {prop.nflModel32.projection.dataCompletenessScore ?? '—'}/40
-                                      </strong></span>
-                                      <span>Signal alignment <strong className="text-white">
-                                        {prop.nflModel32.projection.signalAlignmentScore ?? '—'}/60
-                                      </strong></span>
-                                    </div>
-                                    <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5">
-                                      {prop.nflModel32.projection.components.map((component) => (
-                                        <span key={component.key} className="text-slate-400">
-                                          {component.key}:{' '}
-                                          <strong className="text-sky-200">
-                                            {component.value == null
-                                              ? 'n/a'
-                                              : `${Math.round(component.value * 100)}/100`}
-                                          </strong>
-                                        </span>
-                                      ))}
-                                    </div>
-                                  </div>
-                                  <span className="block text-[11px]">
-                                    Projected <strong className="text-white">{prop.nflModel32.projection.projectedValue}</strong>
-                                    {' '}vs line <span className="text-slate-400">{prop.sportsbookLine}</span>
-                                  </span>
-                                  <span className={prop.nflModel32.projection.edgePct >= 0
-                                    ? 'block text-[10px] font-bold text-emerald-300'
-                                    : 'block text-[10px] font-bold text-red-300'}>
-                                    {prop.nflModel32.projection.edgePct > 0 ? '+' : ''}
-                                    {prop.nflModel32.projection.edgePct}% edge ·
-                                    {' '}{prop.nflModel32.projection.winProbability}% win ·
-                                    {' '}{prop.nflModel32.projection.expectedValue > 0 ? '+' : ''}
-                                    {prop.nflModel32.projection.expectedValue} EV
-                                  </span>
-                                  <span
-                                    className="inline-flex rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[9px] font-semibold text-sky-200"
-                                    title={`${prop.nflModel32.weather.stadium}: wind ${prop.nflModel32.weather.windMph ?? 'n/a'} mph, gusts ${prop.nflModel32.weather.gustsMph ?? 'n/a'} mph, precipitation ${prop.nflModel32.weather.precipMm ?? 'n/a'} mm.`}
-                                  >
-                                    {prop.nflModel32.weather.isDome
-                                      ? `Dome · ${prop.nflModel32.weather.stadium}`
-                                      : `Outdoor impact ${Math.round((prop.nflModel32.weather.weatherMultiplier - 1) * 100)}%`}
-                                  </span>
-                                  {prop.nflModel32.injury && (
-                                    <span
-                                      className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[9px] font-semibold text-amber-200"
-                                      title={prop.nflModel32.injury.note ?? 'NFL injury report'}
-                                    >
-                                      Injury: {prop.nflModel32.injury.status}
-                                    </span>
-                                  )}
-                                  {(prop.nflModel32.injuryVacuum?.boostPct ?? 0) > 0 && (
-                                    <span className="inline-flex rounded-full border border-fuchsia-500/30 bg-fuchsia-500/10 px-2 py-0.5 text-[9px] font-semibold text-fuchsia-200">
-                                      +{prop.nflModel32.injuryVacuum?.boostPct}% injury vacuum
-                                    </span>
-                                  )}
-                                  <span className="block text-[9px] text-violet-200">
-                                    vs {prop.nflModel32.defense.opponent ?? 'opponent'}
-                                    {' · '}{prop.nflModel32.defense.manCoverageRate == null
-                                      ? 'coverage unavailable'
-                                      : `${Math.round(prop.nflModel32.defense.manCoverageRate * 100)}% man`}
-                                  </span>
-                                  <details open className="rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-[9px] text-slate-300">
-                                    <summary className="cursor-pointer font-semibold text-sky-200">
-                                      Data Sources: {prop.nflModel32.dataSources?.sourcesLoaded.length ?? 0} active ·{' '}
-                                      {getNflSourceDetails(prop.nflModel32.dataSources).filter((source) =>
-                                        source.status === 'active'
-                                        || source.status === 'feed_loaded_no_player_match'
-                                      ).length ?? 0}/9 feeds healthy
-                                    </summary>
-                                    <div className="mt-1 space-y-1">
-                                      {getNflSourceDetails(prop.nflModel32.dataSources).map((source) => (
-                                        <div key={source.id} className="rounded border border-slate-800/80 px-1.5 py-1">
-                                          <div className="flex items-center justify-between gap-2">
-                                            <span className="font-semibold text-slate-200">{source.label}</span>
-                                            <span className={
-                                              source.status === 'active'
-                                                ? 'text-emerald-300'
-                                                : source.status === 'feed_loaded_no_player_match'
-                                                  ? 'text-sky-300'
-                                                  : source.status === 'not_applicable'
-                                                    ? 'text-amber-300'
-                                                    : source.status === 'pending_detail'
-                                                      ? 'text-amber-300'
-                                                    : 'text-red-300'
-                                            }>
-                                              {source.status === 'active'
-                                                ? 'ACTIVE'
-                                                : source.status === 'feed_loaded_no_player_match'
-                                                  ? 'HEALTHY / NO PLAYER ROW'
-                                                  : source.status === 'not_applicable'
-                                                    ? 'NOT APPLICABLE'
-                                                    : source.status === 'pending_detail'
-                                                      ? 'REFRESH NEEDED'
-                                                      : 'UNAVAILABLE'}
-                                            </span>
-                                          </div>
-                                          <div className="text-slate-500">
-                                            {source.rowsLoaded.toLocaleString()} rows loaded · {source.reason}
-                                          </div>
-                                        </div>
-                                      ))}
-                                      {!prop.nflModel32.dataSources?.sourceDetails?.length ? (
-                                        <div className="text-amber-300">
-                                          Showing all nine legacy slots. Run Sync NFL 3.2 to replace “Refresh Needed” with live feed health and row counts.
-                                        </div>
-                                      ) : null}
-                                    </div>
-                                    <div className="mt-1 border-t border-slate-800 pt-1 text-slate-400">
-                                      Season {prop.nflModel32.dataSources?.seasonUsed ?? prop.nflModel32.season}
-                                      {' · completeness '}
-                                      {prop.nflModel32.projection.dataCompletenessScore ?? 'n/a'}/40
-                                      {' · alignment '}
-                                      {prop.nflModel32.projection.signalAlignmentScore ?? 'n/a'}/60
-                                    </div>
-                                  </details>
-                                  {prop.nflModel32.projection.drivers?.length ? (
-                                    <details className="text-[9px] text-slate-400">
-                                      <summary className="cursor-help text-slate-300">Why NFL 3.2?</summary>
-                                      <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                                        {prop.nflModel32.projection.drivers.map((driver) => (
-                                          <li key={driver}>{driver}</li>
-                                        ))}
-                                      </ul>
-                                    </details>
-                                  ) : null}
-                                </>
-                              ) : (
-                                <span className="block rounded-lg border border-blue-500/20 bg-blue-500/5 px-2.5 py-2 text-[10px] text-blue-200">
-                                  Run Sync NFL 3.2 to add nflverse, defense, and weather projections.
-                                </span>
-                              )}
-                            </div>
+                            <span className={`inline-flex whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
+                              {prop.nflModel32 ? `${prop.modelScore}/100 • ${prop.tierInfo.label}` : '0/100 • No model data'}
+                            </span>
                           ) : (
                             <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
                               {prop.modelScore}/100 • {prop.tierInfo.label}
@@ -2152,7 +2137,16 @@ export default function Home() {
                             {prop.sportsbook || 'Not verified'}
                           </td>
                           <td className="py-3.5 px-4 text-slate-300">
-                            {getPropSourceLabel(prop)}
+                            <span
+                              className="block max-w-44 truncate text-[10px] font-semibold"
+                              title={prop.league === 'NFL'
+                                ? (prop.nflModel32?.dataSources?.sourcesLoaded ?? [])
+                                  .map((source) => NFL_SOURCE_LABELS[source] ?? source)
+                                  .join(' · ') || 'No active NFL model sources'
+                                : getPropSourceLabel(prop)}
+                            >
+                              {getPropSourceLabel(prop)}
+                            </span>
                           </td>
                       </tr>
                     ))
