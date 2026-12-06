@@ -350,6 +350,109 @@ const NFL_SOURCE_ABBREVIATIONS: Record<string, string> = {
   odds_api_espn_scoreboard: 'ODDS/ESPN',
 };
 
+const SOURCE_ABBREVIATION_DETAILS: Record<string, {
+  sport: 'NFL' | 'NCAA' | 'BOTH';
+  name: string;
+  detail: string;
+}> = {
+  'NV-P': {
+    sport: 'NFL',
+    name: 'nflverse weekly player stats',
+    detail: 'Rolling passing, rushing, receiving, target, air-yard, and EPA samples contributed to the projection.',
+  },
+  SNAP: {
+    sport: 'NFL',
+    name: 'nflverse snap counts',
+    detail: 'Player snap share contributed to projected workload and evidence reliability.',
+  },
+  NGS: {
+    sport: 'NFL',
+    name: 'nflverse Next-Gen Stats',
+    detail: 'Passing CPOE/time-to-throw, receiver separation, or rushing yards over expected contributed.',
+  },
+  'NV-T': {
+    sport: 'NFL',
+    name: 'nflverse team stats',
+    detail: 'Opponent defensive dropback/rush EPA, pressure, and team pace contributed to matchup adjustment.',
+  },
+  SCH: {
+    sport: 'NFL',
+    name: 'nflverse schedules and venue context',
+    detail: 'Spread, total, implied scoring, rest, roof, and surface context contributed.',
+  },
+  ID: {
+    sport: 'NFL',
+    name: 'nflverse player ID bridge',
+    detail: 'GSIS/ESPN/PFR identity and depth-chart data resolved the player and starter role.',
+  },
+  INJ: {
+    sport: 'NFL',
+    name: 'nflverse injuries + ESPN',
+    detail: 'Player availability and teammate injury-vacuum logic contributed to usage expectations.',
+  },
+  WX: {
+    sport: 'BOTH',
+    name: 'Open-Meteo kickoff weather',
+    detail: 'Kickoff wind, gusts, precipitation, temperature, and venue conditions contributed.',
+  },
+  'ODDS/ESPN': {
+    sport: 'NFL',
+    name: 'The Odds API + ESPN scoreboard/roster',
+    detail: 'Live prop price, vig-free market probability, kickoff, teams, roster, and venue game context contributed.',
+  },
+  ODDS: {
+    sport: 'NCAA',
+    name: 'The Odds API',
+    detail: 'Captured line, direction, price, bookmaker count, consensus, kickoff, and matchup contributed.',
+  },
+  ESPN: {
+    sport: 'NCAA',
+    name: 'ESPN Public API',
+    detail: 'Roster identity, position/team verification, or injury availability contributed.',
+  },
+  CFBD: {
+    sport: 'NCAA',
+    name: 'CollegeFootballData',
+    detail: 'Season usage, recent results, team analytics, opponent defense, venue, rest, or line context contributed.',
+  },
+  SDV: {
+    sport: 'NCAA',
+    name: 'SportsDataverse',
+    detail: 'EPA, WPA, QBR, usage, or advanced player-efficiency features contributed.',
+  },
+  CALC: {
+    sport: 'NCAA',
+    name: 'Engineered Model 3.2 calculations',
+    detail: 'Rolling form, edge, historical hit rate, implied totals, reliability, and model-score weighting contributed.',
+  },
+};
+
+const getActiveSourceAbbreviations = (prop: DisplayPropRecord & {
+  modelScore?: number;
+  componentDetails?: unknown[];
+}) => {
+  if (prop.league === 'NFL') {
+    return (prop.nflModel32?.dataSources?.sourcesLoaded ?? [])
+      .map((source) => NFL_SOURCE_ABBREVIATIONS[source] ?? source);
+  }
+  const sources: string[] = [];
+  if (prop.source === 'odds_api' || prop.odds != null) sources.push('ODDS');
+  if (prop.roster_verified || prop.injuryStatus || prop.injuryComment) sources.push('ESPN');
+  if (
+    prop.seasonStats?.length
+    || prop.opponentAnalytics?.length
+    || prop.teamAnalytics?.length
+    || prop.gameContext
+  ) sources.push('CFBD');
+  if ((prop.seasonStats ?? []).some((stat) =>
+    stat.category.startsWith('advanced_')
+    || ['EPA', 'WPA', 'QBR'].includes(stat.stat_type.toUpperCase())
+  )) sources.push('SDV');
+  if (prop.weatherStatus) sources.push('WX');
+  if (prop.modelScore != null || prop.componentDetails?.length) sources.push('CALC');
+  return sources;
+};
+
 const getNflSourceDetails = (
   dataSources: NonNullable<PropRecord['nflModel32']>['dataSources'],
 ) => {
@@ -452,22 +555,6 @@ const getPropEvidenceLabel = (prop: DisplayPropRecord) => {
       ? `needs ${prop.missingGates.join(', ')}`
       : 'all required inputs verified',
   ].filter(Boolean).join('; ');
-};
-
-const getPropSourceLabel = (prop: DisplayPropRecord) => {
-  if (prop.league === 'NFL') {
-    const active = prop.nflModel32?.dataSources?.sourcesLoaded ?? [];
-    return active.length
-      ? active.map((source) => NFL_SOURCE_ABBREVIATIONS[source] ?? source).join(' · ')
-      : 'UNENRICHED';
-  }
-  return prop.source === 'odds_api'
-    ? [
-        'The Odds API',
-        prop.seasonStats?.length ? 'CFBD' : null,
-        prop.roster_verified || prop.injuryStatus ? 'ESPN' : null,
-      ].filter(Boolean).join(' + ')
-    : 'Manual / clipboard';
 };
 
 export default function Home() {
@@ -2175,16 +2262,33 @@ export default function Home() {
                             {prop.sportsbook || 'Not verified'}
                           </td>
                           <td className="py-3.5 px-4 text-slate-300">
-                            <span
-                              className="block max-w-44 truncate text-[10px] font-semibold"
-                              title={prop.league === 'NFL'
-                                ? (prop.nflModel32?.dataSources?.sourcesLoaded ?? [])
-                                  .map((source) => NFL_SOURCE_LABELS[source] ?? source)
-                                  .join(' · ') || 'No active NFL model sources'
-                                : getPropSourceLabel(prop)}
-                            >
-                              {getPropSourceLabel(prop)}
-                            </span>
+                            <div className="flex max-w-44 flex-wrap gap-1">
+                              {getActiveSourceAbbreviations(prop).map((source) => {
+                                const detail = SOURCE_ABBREVIATION_DETAILS[source];
+                                return (
+                                  <span
+                                    key={source}
+                                    className="cursor-help rounded border border-slate-700 bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-bold text-sky-200"
+                                    title={detail
+                                      ? `${detail.name} — ${detail.detail}`
+                                      : source}
+                                    aria-label={detail
+                                      ? `${source}: ${detail.name}. ${detail.detail}`
+                                      : source}
+                                  >
+                                    {source}
+                                  </span>
+                                );
+                              })}
+                              {getActiveSourceAbbreviations(prop).length === 0 ? (
+                                <span
+                                  className="text-[9px] font-semibold text-slate-600"
+                                  title="No source contributed a model feature to this row."
+                                >
+                                  UNENRICHED
+                                </span>
+                              ) : null}
+                            </div>
                           </td>
                       </tr>
                     ))
@@ -2425,6 +2529,47 @@ export default function Home() {
                 <li>Review rank tooltips, Evidence, Model 3.2, Data Source, and the Data Sources & Column Legend.</li>
                 <li>Download Modeling CSV plus Data Dictionary CSV for external analysis.</li>
               </ol>
+            </section>
+
+            <section className="bg-slate-900 border border-sky-500/20 rounded-xl p-6">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold text-white">Model Data-Source Abbreviations</h2>
+                  <p className="mt-1 text-xs text-slate-400">
+                    The final dashboard column shows only sources that contributed to that exact row.
+                    Hover any abbreviation for the same detail shown here.
+                  </p>
+                </div>
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                  NFL + NCAA
+                </span>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {Object.entries(SOURCE_ABBREVIATION_DETAILS).map(([abbreviation, source]) => (
+                  <article
+                    key={abbreviation}
+                    className="rounded-lg border border-slate-800 bg-slate-950/60 p-3"
+                    title={`${source.name} — ${source.detail}`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
+                        {abbreviation}
+                      </span>
+                      <span className="text-[9px] uppercase tracking-wider text-slate-500">
+                        {source.sport}
+                      </span>
+                    </div>
+                    <h3 className="mt-2 text-xs font-bold text-slate-200">{source.name}</h3>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                      {source.detail}
+                    </p>
+                  </article>
+                ))}
+              </div>
+              <p className="mt-4 text-[11px] text-amber-200/70">
+                A healthy feed without a player-specific row is not listed in the last column because it
+                did not affect that row&apos;s score. Its complete status remains available in the rank hover audit.
+              </p>
             </section>
 
             <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
