@@ -217,6 +217,8 @@ export async function GET(request: Request) {
       rosterVerified: boolean;
       marketScore: number;
       direction: 'over' | 'under';
+      homeTeam: string;
+      awayTeam: string;
     }> = [];
     let creditsSpent = 0;
     let creditsUsed: number | null = null;
@@ -317,6 +319,8 @@ export async function GET(request: Request) {
             rosterVerified: Boolean(rosterPlayer),
             marketScore: Math.min(100, 40 + bookmakerKeys.size * 12),
             direction: marketPlayerKey.endsWith(':under') ? 'under' : 'over',
+            homeTeam: event.home_team,
+            awayTeam: event.away_team,
           });
         }
       }
@@ -366,14 +370,21 @@ export async function GET(request: Request) {
         INSERT INTO app_props (
           external_id, player, team, league, position, "propType",
           "sportsbookLine", sportsbook, odds, "gameTime", source, direction,
-          bookmakers_count, consensus_line, roster_verified, "marketScore"
+          bookmakers_count, consensus_line, roster_verified, "marketScore",
+          model_payload, sport_type, game_date
         )
         VALUES (
           ${prop.externalId}, ${prop.player}, ${prop.team}, ${prop.league},
           ${prop.position}, ${prop.propType}, ${prop.sportsbookLine},
           ${prop.sportsbook}, ${prop.odds}, ${prop.gameTime}, 'odds_api',
           ${prop.direction}, ${prop.bookmakerCount}, ${prop.consensusLine},
-          ${prop.rosterVerified}, ${prop.marketScore}
+          ${prop.rosterVerified}, ${prop.marketScore},
+          ${JSON.stringify({
+            homeTeam: prop.homeTeam,
+            awayTeam: prop.awayTeam,
+          })}::jsonb
+          , ${prop.league === 'NFL' ? 'nfl' : 'ncaaf'}
+          , ${date}::date
         )
         ON CONFLICT (external_id) DO UPDATE SET
           team = EXCLUDED.team,
@@ -386,7 +397,11 @@ export async function GET(request: Request) {
           bookmakers_count = EXCLUDED.bookmakers_count,
           consensus_line = EXCLUDED.consensus_line,
           roster_verified = EXCLUDED.roster_verified,
-          "marketScore" = EXCLUDED."marketScore"
+          "marketScore" = EXCLUDED."marketScore",
+          sport_type = EXCLUDED.sport_type,
+          game_date = EXCLUDED.game_date,
+          model_payload = COALESCE(app_props.model_payload, '{}'::jsonb)
+            || EXCLUDED.model_payload
       `;
     }
 

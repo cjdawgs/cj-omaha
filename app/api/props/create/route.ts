@@ -24,13 +24,15 @@ export async function POST(request: Request) {
       INSERT INTO app_props (
         player, team, league, position, "propType", "sportsbookLine",
         sportsbook, odds, "workloadScore", "recentProdScore", "matchupScore",
-        "marketScore", "gameTime"
+        "marketScore", "gameTime", sport_type, game_date
       )
       VALUES (
         ${player}, ${team}, ${league}, ${position || 'ATH'}, ${propType},
         ${sportsbookLine}, ${sportsbook || 'FanDuel'}, ${odds || '-110'},
         ${workloadScore}, ${recentProdScore}, ${matchupScore}, ${marketScore},
-        ${gameTime || null}
+        ${gameTime || null},
+        ${league === 'NFL' ? 'nfl' : 'ncaaf'},
+        ${gameTime ? String(gameTime).slice(0, 10) : null}
       )
       RETURNING id
     `;

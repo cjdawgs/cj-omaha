@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { ensureAppPropsTable } from '@/lib/app-props';
 
-export async function GET() {
+export async function GET(request: Request) {
   if (!sql) {
     return NextResponse.json(
       { error: 'DATABASE_URL is not configured', code: 'DATABASE_NOT_CONFIGURED' },
@@ -12,11 +12,25 @@ export async function GET() {
 
   try {
     await ensureAppPropsTable();
+    const league = new URL(request.url).searchParams.get('league')?.toUpperCase();
+    const sportType = league === 'NFL'
+      ? 'nfl'
+      : league === 'NCAA'
+        ? 'ncaaf'
+        : null;
+    const date = new URL(request.url).searchParams.get('date');
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return NextResponse.json(
+        { error: 'date must use YYYY-MM-DD format' },
+        { status: 400 }
+      );
+    }
 
     const props = await sql`
       WITH normalized_props AS MATERIALIZED (
         SELECT
           prop.*,
+          prop.model_payload -> 'nfl32' AS "nflModel32",
           regexp_replace(
             regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
             '[^a-z0-9]',
@@ -24,6 +38,14 @@ export async function GET() {
             'g'
           ) AS normalized_player_key
         FROM app_props prop
+        WHERE (
+          ${sportType === null}::boolean
+          OR prop.sport_type = ${sportType}
+        )
+          AND (
+            ${date === null}::boolean
+            OR prop.game_date = ${date}::date
+          )
       ),
       season_stat_inputs AS MATERIALIZED (
         SELECT

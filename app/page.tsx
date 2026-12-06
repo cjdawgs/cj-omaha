@@ -14,6 +14,9 @@ import {
 import type { SpecificTimeSlot, TimeSlot } from '@/lib/slates';
 import { gradePropResult } from '@/lib/prop-results';
 import {
+  NFL_MODEL_3_2_VERSION,
+} from '@/lib/models/nfl-props-v3.2';
+import {
   NCAA_MODEL_3_2_VERSION,
   NCAA_MODEL_3_2_WEIGHTS,
   calculateNcaaPropEdge,
@@ -75,6 +78,56 @@ interface PropRecord {
   actualStatValue?: number | null;
   actualStatCategory?: string | null;
   actualStatType?: string | null;
+  gsis_id?: string | null;
+  pfr_id?: string | null;
+  nflModel32?: {
+    version: string;
+    generatedAt: string;
+    gsisId: string | null;
+    pfrId: string | null;
+    rolling: {
+      baseline: number;
+      targetsPerGame: number | null;
+      carriesPerGame: number | null;
+      snapShare: number | null;
+      airYardsPerGame: number | null;
+      epaPerPlay: number | null;
+      cpoe: number | null;
+      nextGenRouteEfficiency: number | null;
+      sampleSize: number;
+    };
+    defense: {
+      dropbackEpaAllowed: number | null;
+      rushEpaAllowed: number | null;
+      sampleSize: number;
+      opponent: string | null;
+    };
+    weather: {
+      windMph: number | null;
+      gustsMph: number | null;
+      tempF: number | null;
+      precipMm: number | null;
+      weatherMultiplier: number;
+      isDome: boolean;
+      stadium: string;
+    };
+    projection: {
+      projectedValue: number;
+      stdDev: number;
+      winProbability: number;
+      edgePct: number;
+      confidenceTier: string;
+      confidenceScore: number;
+      expectedValue: number;
+      weatherMultiplier: number;
+      components: Array<{
+        key: string;
+        value: number | null;
+        weight: number;
+        contribution: number;
+      }>;
+    };
+  } | null;
 }
 
 interface FeedCredits {
@@ -125,6 +178,16 @@ interface ModelingSummary {
   environments: number;
   players: number;
   odds_requests: number;
+  warnings: string[];
+}
+
+interface Nfl32SyncSummary {
+  slate_date: string;
+  props_considered: number;
+  props_updated: number;
+  players_matched: number;
+  weather_requests: number;
+  dome_games: number;
   warnings: string[];
 }
 
@@ -203,6 +266,8 @@ export default function Home() {
   const [lookbackStatus, setLookbackStatus] = useState('');
   const [isLoadingLookback, setIsLoadingLookback] = useState(false);
   const [isLoadingOfficialResults, setIsLoadingOfficialResults] = useState(false);
+  const [isSyncingNfl32, setIsSyncingNfl32] = useState(false);
+  const [nfl32Summary, setNfl32Summary] = useState<Nfl32SyncSummary | null>(null);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -292,7 +357,9 @@ export default function Home() {
 
   const fetchProps = async () => {
     try {
-      const res = await fetch('/api/props');
+      const params = new URLSearchParams({ date: selectedDate });
+      if (leagueFilter !== 'ALL') params.set('league', leagueFilter);
+      const res = await fetch(`/api/props?${params}`);
       const data = await res.json();
       if (Array.isArray(data)) {
         setPropsData(data);
@@ -371,6 +438,10 @@ export default function Home() {
 
   useEffect(() => {
     void fetchProps();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leagueFilter, selectedDate]);
+
+  useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchFeedCredits();
   }, []);
@@ -479,6 +550,41 @@ export default function Home() {
     }
   };
 
+  const syncNfl32Data = async () => {
+    if (isDevTestMode) {
+      setSlateStatus('DEV / Test Mode is on. Paid NFL modeling retrieval is disabled.');
+      return;
+    }
+    setIsSyncingNfl32(true);
+    try {
+      const response = await fetch('/api/nfl/modeling', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          season: new Date(selectedDate).getFullYear(),
+          slateDate: selectedDate,
+          teamFilter: ncaafTeamFilter,
+        }),
+      });
+      const data = await response.json() as Nfl32SyncSummary & { error?: string };
+      if (!response.ok) throw new Error(data.error || 'NFL 3.2 modeling sync failed');
+      setNfl32Summary(data);
+      await fetchProps();
+    } catch (error) {
+      setNfl32Summary({
+        slate_date: selectedDate,
+        props_considered: 0,
+        props_updated: 0,
+        players_matched: 0,
+        weather_requests: 0,
+        dome_games: 0,
+        warnings: [error instanceof Error ? error.message : 'NFL 3.2 modeling sync failed'],
+      });
+    } finally {
+      setIsSyncingNfl32(false);
+    }
+  };
+
   const loadOfficialResults = async () => {
     if (isDevTestMode) {
       setLookbackStatus('DEV / Test Mode is on. Official CFBD result retrieval is disabled to protect credits.');
@@ -547,8 +653,39 @@ export default function Home() {
 
   const evaluatedProps = useMemo(() => {
     return propsData.map((prop) => {
-      const calc = calculateNcaaPropEdge(prop);
-      const isMarketOnly = prop.recentProdScore == null
+      const nflProjection = prop.league === 'NFL' ? prop.nflModel32?.projection : null;
+      const calc = nflProjection
+        ? {
+            modelScore: nflProjection.confidenceScore,
+            evidenceStatus: 'partial' as const,
+            direction: prop.direction ?? null,
+            edgePct: nflProjection.edgePct,
+            projection: nflProjection.projectedValue,
+            missingGates: [],
+            componentDetails: prop.nflModel32?.projection.components.map((component) => ({
+              key: component.key,
+              value: component.value == null ? null : Math.round(component.value * 100),
+              weight: component.weight,
+              points: component.contribution,
+              status: component.value == null ? 'missing' as const : 'evaluated' as const,
+            })) ?? [],
+          }
+        : prop.league === 'NFL'
+          ? {
+              modelScore: Number.isFinite(Number(prop.marketScore))
+                ? Number(prop.marketScore)
+                : 0,
+              evidenceStatus: 'unverified' as const,
+              direction: prop.direction ?? null,
+              edgePct: 0,
+              projection: null,
+              missingGates: ['nflverse baseline', 'snap counts', 'Next Gen Stats', 'weather'],
+              componentDetails: [],
+            }
+          : calculateNcaaPropEdge(prop);
+      const isMarketOnly = prop.league === 'NFL'
+        ? nflProjection == null
+        : prop.recentProdScore == null
         && prop.workloadScore == null
         && prop.matchupScore == null
         && !prop.seasonStats?.length
@@ -564,7 +701,12 @@ export default function Home() {
         }),
         tierInfo: isMarketOnly
           ? { label: 'Market only', color: 'bg-sky-500/10 text-sky-300 border-sky-500/30' }
-          : getConfidenceTier(calc.modelScore),
+          : nflProjection
+            ? {
+                label: nflProjection.confidenceTier,
+                color: getConfidenceTier(calc.modelScore).color,
+              }
+            : getConfidenceTier(calc.modelScore),
       };
     });
   }, [propsData]);
@@ -676,7 +818,11 @@ export default function Home() {
 
   const lastLoadedSlateDate = feedCredits?.slate_date?.slice(0, 10);
   const selectedSlateHasNoRows = filteredProps.length === 0 && !searchQuery.trim();
-  const isHistoricalSlate = Boolean(selectedDate && selectedDate < getTodayDateString());
+  const isHistoricalSlate = Boolean(
+    selectedDate
+    && selectedDate < getTodayDateString()
+    && leagueFilter !== 'NFL'
+  );
   const historicalHits = lookbackSummary?.hits ?? 0;
   const historicalMisses = lookbackSummary?.misses ?? 0;
   const historicalHitRate = lookbackSummary?.hitRate ?? null;
@@ -697,7 +843,30 @@ export default function Home() {
             <div>
               <div className="flex items-center space-x-2">
                 <span className="font-bold text-xl tracking-tight text-white">CJ OMAHA</span>
-                <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">NCAA MODEL 3.2</span>
+                {(leagueFilter === 'ALL' ? ['NFL', 'NCAA'] : [leagueFilter]).map((league) => (
+                  <span
+                    key={league}
+                    className={`inline-flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-widest px-2 py-1 rounded-full border ${
+                      league === 'NFL'
+                        ? 'bg-blue-500/10 text-blue-300 border-blue-500/30'
+                        : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                    }`}
+                  >
+                    <span
+                      role="img"
+                      aria-label={`${league} official logo`}
+                      className="h-4 w-4 bg-contain bg-center bg-no-repeat"
+                      style={{
+                        backgroundImage: `url("${league === 'NFL'
+                          ? 'https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png'
+                          : 'https://upload.wikimedia.org/wikipedia/commons/d/dd/NCAA_logo.svg'}")`,
+                      }}
+                    />
+                    {league === 'NFL'
+                      ? NFL_MODEL_3_2_VERSION.replace('NFL ', 'NFL FOOTBALL MODEL ')
+                      : NCAA_MODEL_3_2_VERSION.replace('NCAA ', 'NCAA FOOTBALL MODEL ')}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
@@ -948,6 +1117,22 @@ export default function Home() {
                   >
                     {isSyncingNcaaf ? 'Syncing…' : 'Sync NCAAF Data'}
                   </button>
+                  {leagueFilter !== 'NCAA' && (
+                    <button
+                      type="button"
+                      title={isDevTestMode
+                        ? 'Disabled in DEV / Test Mode to protect remote retrieval.'
+                        : 'Load nflverse rolling usage/EPA, Next Gen Stats, snap shares, defensive EPA, and Open-Meteo weather into NFL 3.2.'}
+                      disabled={isSyncingNfl32 || isDevTestMode}
+                      onClick={syncNfl32Data}
+                      aria-busy={isSyncingNfl32}
+                      className={`bg-blue-500 hover:bg-blue-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                        isSyncingNfl32 ? 'animate-pulse ring-2 ring-blue-200' : ''
+                      }`}
+                    >
+                      {isSyncingNfl32 ? 'Building NFL 3.2…' : 'Sync NFL 3.2'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     title={isDevTestMode
@@ -1017,6 +1202,14 @@ export default function Home() {
                     {' '}{modelingSummary.environments} games · {modelingSummary.players} players ·
                     {' '}{modelingSummary.odds_requests} Odds requests.
                     {modelingSummary.warnings.length ? ` Warnings: ${modelingSummary.warnings.join(' ')}` : ''}
+                  </span>
+                ) : null}
+                {nfl32Summary ? (
+                  <span className="text-[11px] text-blue-200 max-w-xl" role="status">
+                    NFL 3.2: {nfl32Summary.props_updated}/{nfl32Summary.props_considered} props updated ·
+                    {' '}{nfl32Summary.players_matched} players matched · {nfl32Summary.weather_requests} weather
+                    requests · {nfl32Summary.dome_games} dome props.
+                    {nfl32Summary.warnings.length ? ` Warnings: ${nfl32Summary.warnings.join(' ')}` : ''}
                   </span>
                 ) : null}
                 {showDataLegend ? (
@@ -1241,7 +1434,10 @@ export default function Home() {
                               {index + 1}
                             </span>
                             <span className="pointer-events-none absolute left-2 top-8 z-50 hidden group-hover:block w-[420px] rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl">
-                              <strong className="text-slate-100">Rank #{index + 1} · Model 3.2 {prop.modelScore}/100</strong>
+                              <strong className="text-slate-100">
+                                Rank #{index + 1} · {prop.league === 'NFL' ? NFL_MODEL_3_2_VERSION : NCAA_MODEL_3_2_VERSION}
+                                {' '}{prop.modelScore}/100
+                              </strong>
                               <span className="block mt-1 text-slate-400">
                                 Ranked against {rankedProps.length} rows after sport, date, slot, and search filters.
                                 Each point below is that input&apos;s contribution to the 100-point total.
@@ -1258,6 +1454,19 @@ export default function Home() {
                                   </span>
                                 ))}
                               </span>
+                              {prop.nflModel32 ? (
+                                <span className="block mt-2 border-t border-slate-800 pt-2">
+                                  <strong className="text-slate-100">NFL 3.2 evidence:</strong>
+                                  <span className="block mt-1 text-slate-400">
+                                    {prop.nflModel32.rolling.sampleSize}-game nflverse sample ·
+                                    {' '}{prop.nflModel32.rolling.snapShare == null
+                                      ? 'snap share unavailable'
+                                      : `${Math.round(prop.nflModel32.rolling.snapShare * 100)}% snap share`}
+                                    {' · '}EPA/play {prop.nflModel32.rolling.epaPerPlay?.toFixed(2) ?? 'unavailable'}
+                                    {' · '}opponent {prop.nflModel32.defense.opponent ?? 'unavailable'}
+                                  </span>
+                                </span>
+                              ) : null}
                               {prop.seasonStats?.length ? (
                                 <span className="block mt-2 border-t border-slate-800 pt-2">
                                   <strong className="text-slate-100">CFBD evidence used:</strong>
@@ -1343,12 +1552,55 @@ export default function Home() {
                             )}
                           </td>
                         <td className="py-3.5 px-4">
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
+                          {prop.league === 'NFL' ? (
+                            <div className="space-y-1.5">
+                              <span className="inline-flex rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[9px] font-bold tracking-wider text-blue-300">
+                                {NFL_MODEL_3_2_VERSION}
+                              </span>
+                              {prop.nflModel32 ? (
+                                <>
+                                  <span className={`block w-fit px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
+                                    {prop.modelScore}/100 • {prop.tierInfo.label}
+                                  </span>
+                                  <span className="block text-[11px]">
+                                    Projected <strong className="text-white">{prop.nflModel32.projection.projectedValue}</strong>
+                                    {' '}vs line <span className="text-slate-400">{prop.sportsbookLine}</span>
+                                  </span>
+                                  <span className={prop.nflModel32.projection.edgePct >= 0
+                                    ? 'block text-[10px] font-bold text-emerald-300'
+                                    : 'block text-[10px] font-bold text-red-300'}>
+                                    {prop.nflModel32.projection.edgePct > 0 ? '+' : ''}
+                                    {prop.nflModel32.projection.edgePct}% edge ·
+                                    {' '}{prop.nflModel32.projection.winProbability}% win ·
+                                    {' '}{prop.nflModel32.projection.expectedValue > 0 ? '+' : ''}
+                                    {prop.nflModel32.projection.expectedValue} EV
+                                  </span>
+                                  <span
+                                    className="inline-flex rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[9px] font-semibold text-sky-200"
+                                    title={`${prop.nflModel32.weather.stadium}: wind ${prop.nflModel32.weather.windMph ?? 'n/a'} mph, gusts ${prop.nflModel32.weather.gustsMph ?? 'n/a'} mph, precipitation ${prop.nflModel32.weather.precipMm ?? 'n/a'} mm.`}
+                                  >
+                                    {prop.nflModel32.weather.isDome
+                                      ? `Dome · ${prop.nflModel32.weather.stadium}`
+                                      : `Outdoor impact ${Math.round((prop.nflModel32.weather.weatherMultiplier - 1) * 100)}%`}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="block rounded-lg border border-blue-500/20 bg-blue-500/5 px-2.5 py-2 text-[10px] text-blue-200">
+                                  Run Sync NFL 3.2 to add nflverse, defense, and weather projections.
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${prop.tierInfo.color}`}>
                               {prop.modelScore}/100 • {prop.tierInfo.label}
-                          </span>
+                            </span>
+                          )}
                         </td>
                           <td className="py-3.5 px-4">
                             <span className="text-slate-300">
+                              {prop.nflModel32
+                                ? `${prop.nflModel32.rolling.sampleSize}-week sample; `
+                                : ''}
                               {prop.bookmakers_count
                                 ? `${prop.bookmakers_count}-book line${prop.consensus_line != null ? `; consensus ${prop.consensus_line}` : ''}; `
                                 : `${prop.sportsbook} line; `}
@@ -1368,7 +1620,8 @@ export default function Home() {
                             {prop.source === 'odds_api'
                               ? [
                                   'The Odds API',
-                                  prop.seasonStats?.length ? 'CFBD' : null,
+                                  prop.nflModel32 ? 'nflverse' : prop.seasonStats?.length ? 'CFBD' : null,
+                                  prop.nflModel32 ? 'Open-Meteo' : null,
                                   prop.roster_verified || prop.injuryStatus ? 'ESPN' : null,
                                 ].filter(Boolean).join(' + ')
                               : 'Manual / clipboard'}

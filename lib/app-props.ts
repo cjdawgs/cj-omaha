@@ -30,6 +30,60 @@ export async function ensureAppPropsTable() {
   await sql`ALTER TABLE app_props ADD COLUMN IF NOT EXISTS bookmakers_count INTEGER`;
   await sql`ALTER TABLE app_props ADD COLUMN IF NOT EXISTS consensus_line NUMERIC`;
   await sql`ALTER TABLE app_props ADD COLUMN IF NOT EXISTS roster_verified BOOLEAN DEFAULT FALSE`;
+  await sql`ALTER TABLE app_props ADD COLUMN IF NOT EXISTS gsis_id VARCHAR(20)`;
+  await sql`ALTER TABLE app_props ADD COLUMN IF NOT EXISTS pfr_id VARCHAR(20)`;
+  await sql`ALTER TABLE app_props ADD COLUMN IF NOT EXISTS model_payload JSONB DEFAULT '{}'::jsonb NOT NULL`;
+  await sql`
+    ALTER TABLE app_props
+    ADD COLUMN IF NOT EXISTS sport_type VARCHAR(16) NOT NULL DEFAULT 'ncaaf'
+  `;
+  await sql`ALTER TABLE app_props ADD COLUMN IF NOT EXISTS game_date DATE`;
+  await sql`UPDATE app_props SET model_payload = '{}'::jsonb WHERE model_payload IS NULL`;
+  await sql`
+    UPDATE app_props
+    SET
+      sport_type = CASE WHEN league = 'NFL' THEN 'nfl' ELSE 'ncaaf' END,
+      game_date = ("gameTime" AT TIME ZONE 'America/New_York')::date
+    WHERE sport_type IS DISTINCT FROM CASE WHEN league = 'NFL' THEN 'nfl' ELSE 'ncaaf' END
+      OR game_date IS DISTINCT FROM ("gameTime" AT TIME ZONE 'America/New_York')::date
+  `;
+  await sql`
+    DO $$
+    BEGIN
+      PERFORM pg_advisory_xact_lock(hashtext('app_props_sport_type_constraint'));
+      IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid = 'app_props'::regclass
+          AND conname = 'app_props_sport_type_check'
+      ) THEN
+        ALTER TABLE app_props
+          ADD CONSTRAINT app_props_sport_type_check
+          CHECK (sport_type IN ('nfl', 'ncaaf'));
+      END IF;
+    END
+    $$
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS app_props_sport_type_game_date_idx
+    ON app_props (sport_type, game_date)
+  `;
+  await sql`
+    DO $$
+    BEGIN
+      IF to_regclass('public.players') IS NOT NULL THEN
+        ALTER TABLE players ADD COLUMN IF NOT EXISTS gsis_id VARCHAR(20);
+        ALTER TABLE players ADD COLUMN IF NOT EXISTS pfr_id VARCHAR(20);
+        ALTER TABLE players ADD COLUMN IF NOT EXISTS model_payload JSONB DEFAULT '{}'::jsonb NOT NULL;
+      END IF;
+      IF to_regclass('public.player_props') IS NOT NULL THEN
+        ALTER TABLE player_props ADD COLUMN IF NOT EXISTS gsis_id VARCHAR(20);
+        ALTER TABLE player_props ADD COLUMN IF NOT EXISTS pfr_id VARCHAR(20);
+        ALTER TABLE player_props ADD COLUMN IF NOT EXISTS model_payload JSONB DEFAULT '{}'::jsonb NOT NULL;
+      END IF;
+    END
+    $$
+  `;
   await sql`
     CREATE TABLE IF NOT EXISTS app_feed_syncs (
       id SERIAL PRIMARY KEY,
