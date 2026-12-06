@@ -1,6 +1,7 @@
 export interface NflStadium {
   team: string;
   name: string;
+  city?: string;
   lat: number;
   lon: number;
   isDome: boolean;
@@ -13,6 +14,7 @@ export const NFL_STADIUMS = {
   ARI: {
     team: 'Arizona Cardinals',
     name: 'State Farm Stadium',
+    city: 'Glendale, AZ',
     lat: 33.5277,
     lon: -112.2626,
     isDome: true,
@@ -337,7 +339,7 @@ export type NflTeamCode = keyof typeof NFL_STADIUMS;
 const normalize = (value: string) =>
   value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-export function getNflStadium(teamOrCode: string): (typeof NFL_STADIUMS)[NflTeamCode] | undefined {
+export function getNflStadium(teamOrCode: string): NflStadium | undefined {
   const normalized = normalize(teamOrCode);
   return Object.entries(NFL_STADIUMS).find(([code, stadium]) =>
     normalize(code) === normalized

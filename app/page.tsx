@@ -24,6 +24,7 @@ import {
 } from '@/lib/ncaa-model';
 import { parseImportedProps } from '@/lib/slate-import';
 import { consolidatePreferredProps } from '@/lib/prop-selection';
+import { getNflStadium } from '@/lib/constants/nfl-stadiums';
 
 interface PropRecord {
   id: number;
@@ -549,6 +550,31 @@ const getPlayerIdentity = (prop: DisplayPropRecord) => {
   };
 };
 
+const getMatchupDetails = (prop: DisplayPropRecord) => {
+  const nflContext = prop.nflModel32?.gameContext;
+  const opponent = prop.league === 'NFL'
+    ? nflContext?.opponent
+    : prop.gameContext?.opponent;
+  const isHome = prop.league === 'NFL'
+    ? nflContext?.isHome
+    : prop.gameContext?.isHome;
+  const homeTeam = nflContext?.homeTeam;
+  const stadium = homeTeam ? getNflStadium(homeTeam) : null;
+  const venue = prop.league === 'NFL'
+    ? [
+      prop.nflModel32?.weather?.stadium ?? stadium?.name ?? 'Venue unavailable',
+      stadium?.city ?? '',
+    ].filter(Boolean).join(' · ')
+    : prop.gameContext?.venue
+      ? `${prop.gameContext.venue}${prop.gameContext.indoor ? ' · Indoor' : ''}`
+      : 'Venue unavailable';
+  return {
+    opponent: opponent ?? '—',
+    venue,
+    location: isHome == null ? '—' : isHome ? 'HOME' : 'AWAY',
+  };
+};
+
 const normalizeLegacyNflScore = (
   prop: DisplayPropRecord,
 ): { score: number; completeness: number; alignment: number } | null => {
@@ -639,6 +665,10 @@ export default function Home() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   
   const [searchQuery, setSearchQuery] = useState('');
+  const [showMatchupColumn, setShowMatchupColumn] = useState(false);
+  const [matchupFilter, setMatchupFilter] = useState('');
+  const [sortColumn, setSortColumn] = useState<'model' | 'player' | 'team' | 'opponent' | 'venue'>('model');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [isSuccessToast, setIsSuccessToast] = useState(false);
   const [clipboardText, setClipboardText] = useState('');
   const [importStatus, setImportStatus] = useState('');
@@ -1017,7 +1047,9 @@ export default function Home() {
       setNfl32Summary(data);
       markSynced('nfl32');
       await fetchProps();
+      await fetchFeedCredits();
     } catch (error) {
+      await fetchFeedCredits();
       setNfl32Summary({
         slate_date: selectedDate,
         active_season: resolveNflSeason(selectedDate),
@@ -1186,7 +1218,7 @@ export default function Home() {
   }, [propsData, selectedDate]);
 
   const rankedProps = useMemo(() => {
-    return evaluatedProps.filter((p) => {
+    const filtered = evaluatedProps.filter((p) => {
       // 1. Sport Filter Validation
       if (leagueFilter !== 'ALL' && p.league !== leagueFilter) return false;
 
@@ -1207,9 +1239,44 @@ export default function Home() {
         const q = searchQuery.toLowerCase();
         return p.player.toLowerCase().includes(q) || p.team.toLowerCase().includes(q);
       }
+      if (matchupFilter.trim()) {
+        const query = matchupFilter.toLowerCase().trim();
+        const matchup = getMatchupDetails(p);
+        if (![matchup.opponent, matchup.venue, matchup.location]
+          .some((value) => value.toLowerCase().includes(query))) return false;
+      }
       return true;
-    }).sort((a, b) => b.modelScore - a.modelScore);
-  }, [evaluatedProps, leagueFilter, selectedDate, timeSlotFilters, searchQuery]);
+    });
+    return filtered.sort((left, right) => {
+      const leftMatch = getMatchupDetails(left);
+      const rightMatch = getMatchupDetails(right);
+      const leftValue = sortColumn === 'model'
+        ? Number(left.modelScore) || 0
+        : sortColumn === 'player'
+          ? left.player
+          : sortColumn === 'team'
+            ? getPlayerIdentity(left).team
+            : sortColumn === 'opponent'
+              ? leftMatch.opponent
+              : leftMatch.venue;
+      const rightValue = sortColumn === 'model'
+        ? Number(right.modelScore) || 0
+        : sortColumn === 'player'
+          ? right.player
+          : sortColumn === 'team'
+            ? getPlayerIdentity(right).team
+            : sortColumn === 'opponent'
+              ? rightMatch.opponent
+              : rightMatch.venue;
+      const result = typeof leftValue === 'number' && typeof rightValue === 'number'
+        ? leftValue - rightValue
+        : String(leftValue).localeCompare(String(rightValue));
+      return sortDirection === 'asc' ? result : -result;
+    });
+  }, [
+    evaluatedProps, leagueFilter, selectedDate, timeSlotFilters, searchQuery,
+    matchupFilter, sortColumn, sortDirection,
+  ]);
 
   const filteredProps = useMemo(
     () => rankedProps.slice(0, topLimit),
@@ -1408,6 +1475,23 @@ export default function Home() {
                     {formatSelectedSlateDate(selectedDate)}
                   </span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMatchupColumn((shown) => !shown)}
+                  className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-900"
+                >
+                  {showMatchupColumn ? 'Hide' : 'Show'} Opponent / Venue
+                </button>
+                {showMatchupColumn ? (
+                  <input
+                    type="search"
+                    value={matchupFilter}
+                    onChange={(event) => setMatchupFilter(event.target.value)}
+                    placeholder="Filter opponent, venue, city, home/away"
+                    className="w-56 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-sky-500"
+                    aria-label="Filter opponent and venue"
+                  />
+                ) : null}
 
                 <div
                   className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${
@@ -2100,7 +2184,7 @@ export default function Home() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 bg-slate-950 text-[10px] font-bold uppercase tracking-wider">
-                    <th colSpan={2} className="px-4 py-2 text-slate-500">Evaluation</th>
+                    <th colSpan={showMatchupColumn ? 3 : 2} className="px-4 py-2 text-slate-500">Evaluation</th>
                     <th colSpan={2} className="px-4 py-2 text-emerald-300">Market Lines [ODDS]</th>
                     <th colSpan={2} className="px-4 py-2 text-violet-300">
                       {leagueFilter === 'NFL'
@@ -2119,7 +2203,53 @@ export default function Home() {
                   </tr>
                   <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] font-bold text-slate-400 uppercase">
                       <th className="py-3.5 px-4">Rank</th>
-                    <th className="py-3.5 px-4">Player</th>
+                    <th className="py-3.5 px-4">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSortColumn('player');
+                          setSortDirection((direction) =>
+                            sortColumn === 'player' && direction === 'asc' ? 'desc' : 'asc'
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 uppercase"
+                      >
+                        Player {sortColumn === 'player' ? (sortDirection === 'asc' ? '↑' : '↓') : ''}
+                      </button>
+                    </th>
+                    {showMatchupColumn ? (
+                      <th className="py-3.5 px-4">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSortColumn('opponent');
+                              setSortDirection((direction) =>
+                                sortColumn === 'opponent' && direction === 'asc' ? 'desc' : 'asc'
+                              );
+                            }}
+                            className="uppercase"
+                          >
+                            Opponent {sortColumn === 'opponent'
+                              ? (sortDirection === 'asc' ? '↑' : '↓') : ''}
+                          </button>
+                          <span className="text-slate-700">/</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSortColumn('venue');
+                              setSortDirection((direction) =>
+                                sortColumn === 'venue' && direction === 'asc' ? 'desc' : 'asc'
+                              );
+                            }}
+                            className="uppercase"
+                          >
+                            Venue {sortColumn === 'venue'
+                              ? (sortDirection === 'asc' ? '↑' : '↓') : ''}
+                          </button>
+                        </div>
+                      </th>
+                    ) : null}
                     <th className="py-3.5 px-4">Prop</th>
                       <th className="py-3.5 px-4">Exact Line</th>
                       <th
@@ -2129,11 +2259,23 @@ export default function Home() {
                         Direction / win condition
                       </th>
                       <th className="py-3.5 px-4">
-                        {leagueFilter === 'NFL'
-                          ? 'NFL Model 3.2'
-                          : leagueFilter === 'NCAA'
-                            ? 'NCAAF Model 3.2'
-                            : 'Sport Model 3.2'}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSortColumn('model');
+                            setSortDirection((direction) =>
+                              sortColumn === 'model' && direction === 'desc' ? 'asc' : 'desc'
+                            );
+                          }}
+                          className="uppercase"
+                        >
+                          {leagueFilter === 'NFL'
+                            ? 'NFL Model 3.2'
+                            : leagueFilter === 'NCAA'
+                              ? 'NCAAF Model 3.2'
+                              : 'Sport Model 3.2'}
+                          {' '}{sortColumn === 'model' ? (sortDirection === 'asc' ? '↑' : '↓') : ''}
+                        </button>
                       </th>
                       <th className="py-3.5 px-4">Evidence</th>
                       <th className="py-3.5 px-4">Sportsbook</th>
@@ -2143,7 +2285,7 @@ export default function Home() {
                 <tbody className="divide-y divide-slate-800/60 text-xs">
                   {filteredProps.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="text-center py-8 text-slate-500">
+                      <td colSpan={showMatchupColumn ? 10 : 9} className="text-center py-8 text-slate-500">
                         No player props match this date, league, time-window, and search configuration.
                       </td>
                     </tr>
@@ -2328,9 +2470,19 @@ export default function Home() {
                                   </span>
                                 </span>
                                 <span className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] font-medium text-slate-500">
-                                  <span className="text-slate-400" title={prop.team}>
+                                  <button
+                                    type="button"
+                                    className="text-slate-400 hover:text-sky-300"
+                                    title={`Sort by player team. Current: ${prop.team}`}
+                                    onClick={() => {
+                                      setSortColumn('team');
+                                      setSortDirection((direction) =>
+                                        sortColumn === 'team' && direction === 'asc' ? 'desc' : 'asc'
+                                      );
+                                    }}
+                                  >
                                     {identity.team}
-                                  </span>
+                                  </button>
                                   {identity.isHome ? (
                                     <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 text-[8px] font-bold tracking-wide text-emerald-300">
                                       HOME
@@ -2341,6 +2493,32 @@ export default function Home() {
                             );
                           })()}
                         </td>
+                        {showMatchupColumn ? (
+                          <td className="py-3.5 px-4">
+                            {(() => {
+                              const matchup = getMatchupDetails(prop);
+                              return (
+                                <div className="max-w-40 text-[9px]">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="font-semibold text-slate-300">
+                                      {matchup.opponent}
+                                    </span>
+                                    <span className={`rounded border px-1 text-[8px] font-bold ${
+                                      matchup.location === 'HOME'
+                                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                        : 'border-slate-600/40 bg-slate-800 text-slate-400'
+                                    }`}>
+                                      {matchup.location}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 truncate text-slate-500" title={matchup.venue}>
+                                    {matchup.venue}
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </td>
+                        ) : null}
                         <td className="py-3.5 px-4 text-slate-300">{prop.propType}</td>
                         <td className="py-3.5 px-4 text-slate-200">
                           {prop.sportsbookLine}
