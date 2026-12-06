@@ -47,6 +47,10 @@ interface PropRecord {
   matchupScore?: number;
   marketScore?: number;
   gameTime?: string;
+  model_payload?: {
+    homeTeam?: string | null;
+    awayTeam?: string | null;
+  } | null;
   injuryStatus?: string;
   injuryComment?: string;
   seasonStats?: Array<{
@@ -260,6 +264,7 @@ interface Nfl32SyncSummary {
   weather_requests: number;
   dome_games: number;
   warnings: string[];
+  coverage_notes?: string[];
 }
 
 type SyncAction =
@@ -552,17 +557,41 @@ const getPlayerIdentity = (prop: DisplayPropRecord) => {
 
 const getMatchupDetails = (prop: DisplayPropRecord) => {
   const nflContext = prop.nflModel32?.gameContext;
+  const fallbackHomeTeam = prop.model_payload?.homeTeam ?? null;
+  const fallbackAwayTeam = prop.model_payload?.awayTeam ?? null;
+  const playerStadium = getNflStadium(prop.team);
+  const fallbackHomeStadium = fallbackHomeTeam
+    ? getNflStadium(fallbackHomeTeam)
+    : undefined;
+  const fallbackAwayStadium = fallbackAwayTeam
+    ? getNflStadium(fallbackAwayTeam)
+    : undefined;
+  const fallbackIsHome = fallbackHomeTeam
+    && playerStadium?.team === fallbackHomeStadium?.team
+    ? true
+    : fallbackAwayTeam
+      && playerStadium?.team === fallbackAwayStadium?.team
+      ? false
+      : null;
+  const fallbackOpponent = fallbackIsHome === true
+    ? fallbackAwayTeam
+    : fallbackIsHome === false
+      ? fallbackHomeTeam
+      : null;
   const opponent = prop.league === 'NFL'
-    ? nflContext?.opponent
+    ? nflContext?.opponent ?? fallbackOpponent
     : prop.gameContext?.opponent;
   const isHome = prop.league === 'NFL'
-    ? nflContext?.isHome
+    ? nflContext?.isHome ?? fallbackIsHome
     : prop.gameContext?.isHome;
-  const homeTeam = nflContext?.homeTeam;
+  const homeTeam = nflContext?.homeTeam ?? fallbackHomeTeam;
   const stadium = homeTeam ? getNflStadium(homeTeam) : null;
+  const modeledStadium = prop.nflModel32?.weather?.stadium;
   const venue = prop.league === 'NFL'
     ? [
-      prop.nflModel32?.weather?.stadium ?? stadium?.name ?? 'Venue unavailable',
+      modeledStadium && modeledStadium !== 'Unknown'
+        ? modeledStadium
+        : stadium?.name ?? 'Venue unavailable',
       stadium?.city ?? '',
     ].filter(Boolean).join(' · ')
     : prop.gameContext?.venue
@@ -665,7 +694,7 @@ export default function Home() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   
   const [searchQuery, setSearchQuery] = useState('');
-  const [showMatchupColumn, setShowMatchupColumn] = useState(false);
+  const [showMatchupColumn, setShowMatchupColumn] = useState(true);
   const [matchupFilter, setMatchupFilter] = useState('');
   const [sortColumn, setSortColumn] = useState<'model' | 'player' | 'team' | 'opponent' | 'venue'>('model');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
@@ -2002,6 +2031,18 @@ export default function Home() {
                         </ul>
                       </details>
                     )}
+                    {nfl32Summary.coverage_notes?.length ? (
+                      <details className="mt-1 text-slate-400">
+                        <summary className="cursor-pointer select-none text-slate-300">
+                          View coverage notes
+                        </summary>
+                        <ul className="mt-1 max-h-36 list-disc space-y-1 overflow-auto pl-5">
+                          {nfl32Summary.coverage_notes.map((note) => (
+                            <li key={note}>{note}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
                   </div>
                 ) : null}
                 {leagueFilter !== 'NFL' && showDataLegend ? (

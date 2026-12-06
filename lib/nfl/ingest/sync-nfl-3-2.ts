@@ -45,6 +45,7 @@ export interface SyncNfl32Summary {
   weather_requests: number;
   dome_games: number;
   warnings: string[];
+  coverage_notes: string[];
   sourcesLoaded: NflDataSourceId[];
   sourcesMissing: NflDataSourceId[];
   sourceRows: Record<NflDataSourceId, number>;
@@ -215,6 +216,7 @@ export async function syncNfl32(
       weather_requests: 0,
       dome_games: 0,
       warnings,
+      coverage_notes: base.coverage_notes,
       sourcesLoaded: [...new Set(loaded)],
       sourcesMissing: Object.keys(sourceRows).filter(
         (source) => !loaded.includes(source as NflDataSourceId)
@@ -580,6 +582,7 @@ export async function syncNfl32(
       return ['dome', 'closed', 'indoor'].includes((context?.roof ?? '').toLowerCase());
     }).length,
     warnings: [...new Set(warnings)],
+    coverage_notes: base.coverage_notes,
     sourcesLoaded: [...observedSources],
     sourcesMissing: (Object.keys(sourceRows) as NflDataSourceId[])
       .filter((source) => !observedSources.has(source)),

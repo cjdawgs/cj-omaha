@@ -89,6 +89,7 @@ export interface Nfl32IngestSummary {
   weather_requests: number;
   dome_games: number;
   warnings: string[];
+  coverage_notes: string[];
   sourceHealth: NflSourceHealth[];
 }
 
@@ -308,7 +309,7 @@ async function readRemoteParquet(
     filterStrict: false,
     rowFormat: 'object',
     onComplete: (records) => {
-      rows.push(...records);
+      for (const record of records) rows.push(record);
     },
   });
   return rows;
@@ -654,6 +655,7 @@ export async function ingestNfl32(
       weather_requests: 0,
       dome_games: 0,
       warnings: [`No NFL props exist for ${options.slateDate}.`],
+      coverage_notes: [],
       sourceHealth: [],
     };
   }
@@ -927,13 +929,12 @@ export async function ingestNfl32(
     `;
     propsUpdated += 1;
   }
-  if (unmatchedPlayers.length > 0) {
-    const examples = [...new Set(unmatchedPlayers)].slice(0, 10).join(', ');
-    warnings.push(
+  const coverageNotes = unmatchedPlayers.length > 0
+    ? [
       `${unmatchedPlayers.length} prop rows had no ${season} nflverse baseline`
-      + ` (examples: ${examples}${new Set(unmatchedPlayers).size > 10 ? ', …' : ''}).`
-    );
-  }
+      + ` (examples: ${[...new Set(unmatchedPlayers)].slice(0, 10).join(', ')}).`,
+    ]
+    : [];
 
   return {
     slate_date: options.slateDate,
@@ -945,6 +946,7 @@ export async function ingestNfl32(
     weather_requests: weatherRequests,
     dome_games: domeGames,
     warnings: [...new Set(warnings)],
+    coverage_notes: coverageNotes,
     sourceHealth,
   };
 }

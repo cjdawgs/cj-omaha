@@ -33,7 +33,9 @@ export async function readNflParquet(
       : undefined,
     filterStrict: false,
     rowFormat: 'object',
-    onComplete: (records) => rows.push(...records),
+    onComplete: (records) => {
+      for (const record of records) rows.push(record);
+    },
   });
   return rows;
 }
