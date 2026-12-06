@@ -212,6 +212,36 @@ interface Nfl32SyncSummary {
   warnings: string[];
 }
 
+type SyncAction =
+  | 'slate'
+  | 'ncaaf'
+  | 'nfl32'
+  | 'quick'
+  | 'full'
+  | 'csv'
+  | 'modelingCsv'
+  | 'dictionary'
+  | 'legend';
+
+const formatLastSync = (iso: string | undefined) => {
+  if (!iso) return 'Not synced';
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime())
+    ? 'Not synced'
+    : parsed.toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+};
+
+const SyncTimeBadge = ({ value }: { value: string | undefined }) => (
+  <span className="pointer-events-none absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-slate-700 bg-slate-950/95 px-2 py-0.5 text-[8px] font-medium normal-case tracking-normal text-slate-500 shadow-sm">
+    Last: {formatLastSync(value)}
+  </span>
+);
+
 interface LookbackPrediction {
   externalId: string;
   player: string;
@@ -349,6 +379,22 @@ export default function Home() {
   const [isLoadingOfficialResults, setIsLoadingOfficialResults] = useState(false);
   const [isSyncingNfl32, setIsSyncingNfl32] = useState(false);
   const [nfl32Summary, setNfl32Summary] = useState<Nfl32SyncSummary | null>(null);
+  const [lastSyncTimes, setLastSyncTimes] = useState<Partial<Record<SyncAction, string>>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      return JSON.parse(window.sessionStorage.getItem('cj-omaha-sync-times') ?? '{}');
+    } catch {
+      return {};
+    }
+  });
+
+  const markSynced = (action: SyncAction) => {
+    setLastSyncTimes((current) => {
+      const next = { ...current, [action]: new Date().toISOString() };
+      window.sessionStorage.setItem('cj-omaha-sync-times', JSON.stringify(next));
+      return next;
+    });
+  };
 
   // Form State
   const [formData, setFormData] = useState({
@@ -521,14 +567,14 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leagueFilter, selectedDate]);
 
-  useEffect(() => {
+  const selectLeague = (league: string) => {
+    setLeagueFilter(league);
     setNcaafSummary(null);
     setModelingSummary(null);
     setNfl32Summary(null);
     setSlateStatus('');
     setShowDataLegend(false);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-  }, [leagueFilter]);
+  };
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -560,6 +606,7 @@ export default function Home() {
         throw new Error(data.error || 'NCAAF data sync failed');
       }
       setNcaafSummary(data);
+      markSynced('ncaaf');
       await fetchProps();
       await fetchFeedCredits();
     } catch (error) {
@@ -607,6 +654,7 @@ export default function Home() {
           throw new Error(providerData.error || 'Props and injury quick sync failed');
         }
         setNcaafSummary(providerData);
+        markSynced('ncaaf');
         await fetchProps();
         await fetchFeedCredits();
       }
@@ -623,6 +671,7 @@ export default function Home() {
       const data = await response.json() as ModelingSummary & { error?: string };
       if (!response.ok) throw new Error(data.error || 'Modeling sync failed');
       setModelingSummary(data);
+      markSynced(full ? 'full' : 'quick');
       await fetchProps();
       await fetchFeedCredits();
     } catch (error) {
@@ -660,6 +709,7 @@ export default function Home() {
       const data = await response.json() as Nfl32SyncSummary & { error?: string };
       if (!response.ok) throw new Error(data.error || 'NFL 3.2 modeling sync failed');
       setNfl32Summary(data);
+      markSynced('nfl32');
       await fetchProps();
     } catch (error) {
       setNfl32Summary({
@@ -1002,7 +1052,7 @@ export default function Home() {
                     <button
                       key={l}
                       title={l === 'ALL' ? 'Show NFL and NCAA props for the selected date.' : `Show only ${l} props.`}
-                      onClick={() => setLeagueFilter(l)}
+                      onClick={() => selectLeague(l)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                         leagueFilter === l ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
                       }`}
@@ -1030,6 +1080,53 @@ export default function Home() {
                   >
                     Today
                   </button>
+                </div>
+
+                <div
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${
+                    leagueFilter === 'NCAA'
+                      ? 'border-slate-800 bg-slate-900/50 text-slate-600'
+                      : 'border-blue-500/20 bg-slate-950'
+                  }`}
+                  title={`NFL 3.2 data window for ${selectedDate}: ${nflDataWindow.start} through ${nflDataWindow.end} (${lookbackDays} days before, ${lookAheadDays} days after). Saved with every generated NFL 3.2 payload.`}
+                >
+                  <span className="font-semibold text-slate-400">NFL data window:</span>
+                  <label className="flex items-center gap-1">
+                    <span className="text-slate-500">Before</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={730}
+                      step={1}
+                      value={lookbackDays}
+                      disabled={leagueFilter === 'NCAA'}
+                      onChange={(event) => setLookbackDays(
+                        Math.min(730, Math.max(0, Number(event.target.value) || 0))
+                      )}
+                      className="w-16 rounded bg-slate-900 px-2 py-1 text-center font-bold text-blue-300 focus:outline-none disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed"
+                      aria-label="NFL data lookback days"
+                      title={`Include data from ${lookbackDays} days before ${selectedDate}.`}
+                    />
+                    <span className="text-slate-500">days</span>
+                  </label>
+                  <label className="flex items-center gap-1">
+                    <span className="text-slate-500">After</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      step={1}
+                      value={lookAheadDays}
+                      disabled={leagueFilter === 'NCAA'}
+                      onChange={(event) => setLookAheadDays(
+                        Math.min(365, Math.max(0, Number(event.target.value) || 0))
+                      )}
+                      className="w-16 rounded bg-slate-900 px-2 py-1 text-center font-bold text-blue-300 focus:outline-none disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed"
+                      aria-label="NFL data forward days"
+                      title={`Include data through ${lookAheadDays} days after ${selectedDate}.`}
+                    />
+                    <span className="text-slate-500">days</span>
+                  </label>
                 </div>
 
                 {/* Time Slot Buttons */}
@@ -1078,53 +1175,6 @@ export default function Home() {
                     </button>
                   ))}
                 </div>}
-
-                <div
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${
-                    leagueFilter === 'NCAA'
-                      ? 'border-slate-800 bg-slate-900/50 text-slate-600'
-                      : 'border-blue-500/20 bg-slate-950'
-                  }`}
-                  title={`NFL 3.2 data window for ${selectedDate}: ${nflDataWindow.start} through ${nflDataWindow.end} (${lookbackDays} days before, ${lookAheadDays} days after). Saved with every generated NFL 3.2 payload.`}
-                >
-                  <span className="font-semibold text-slate-400">NFL data window:</span>
-                  <label className="flex items-center gap-1">
-                    <span className="text-slate-500">Before</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={730}
-                      step={1}
-                      value={lookbackDays}
-                      disabled={leagueFilter === 'NCAA'}
-                      onChange={(event) => setLookbackDays(
-                        Math.min(730, Math.max(0, Number(event.target.value) || 0))
-                      )}
-                      className="w-16 rounded bg-slate-900 px-2 py-1 text-center font-bold text-blue-300 focus:outline-none disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed"
-                      aria-label="NFL data lookback days"
-                      title={`Include data from ${lookbackDays} days before ${selectedDate}.`}
-                    />
-                    <span className="text-slate-500">days</span>
-                  </label>
-                  <label className="flex items-center gap-1">
-                    <span className="text-slate-500">After</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={365}
-                      step={1}
-                      value={lookAheadDays}
-                      disabled={leagueFilter === 'NCAA'}
-                      onChange={(event) => setLookAheadDays(
-                        Math.min(365, Math.max(0, Number(event.target.value) || 0))
-                      )}
-                      className="w-16 rounded bg-slate-900 px-2 py-1 text-center font-bold text-blue-300 focus:outline-none disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed"
-                      aria-label="NFL data forward days"
-                      title={`Include data through ${lookAheadDays} days after ${selectedDate}.`}
-                    />
-                    <span className="text-slate-500">days</span>
-                  </label>
-                </div>
 
                 {/* Top Ranking Limit Selector */}
                 <div className="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 text-xs">
@@ -1182,6 +1232,7 @@ export default function Home() {
                       if (res.ok && data.success) {
                         await fetchProps();
                         await fetchFeedCredits();
+                        markSynced('slate');
                         setSlateStatus(data.message || `Loaded ${data.count || 0} current props.`);
                       } else {
                         setSlateStatus(data.message || data.error || 'Unable to load the current slate.');
@@ -1263,11 +1314,12 @@ export default function Home() {
                       disabled={leagueFilter === 'NFL' || isSyncingNcaaf || isDevTestMode}
                       onClick={syncNcaafData}
                       aria-busy={isSyncingNcaaf}
-                      className={`bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                      className={`relative mb-5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
                         isSyncingNcaaf ? 'animate-pulse ring-2 ring-emerald-200' : ''
                       }`}
                     >
                       {isSyncingNcaaf ? 'Syncing…' : 'Sync NCAAF Data'}
+                      <SyncTimeBadge value={lastSyncTimes.ncaaf} />
                     </button>
                   }
                   {
@@ -1281,11 +1333,12 @@ export default function Home() {
                       disabled={leagueFilter === 'NCAA' || isSyncingNfl32 || isDevTestMode}
                       onClick={syncNfl32Data}
                       aria-busy={isSyncingNfl32}
-                      className={`bg-blue-500 hover:bg-blue-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                      className={`relative mb-5 bg-blue-500 hover:bg-blue-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-[11px] ${
                         isSyncingNfl32 ? 'animate-pulse ring-2 ring-blue-200' : ''
                       }`}
                     >
                       {isSyncingNfl32 ? 'Building NFL 3.2…' : 'Sync NFL 3.2'}
+                      <SyncTimeBadge value={lastSyncTimes.nfl32} />
                     </button>
                   }
                   <button
@@ -1298,11 +1351,12 @@ export default function Home() {
                     disabled={leagueFilter === 'NFL' || modelingSyncMode !== null || isDevTestMode}
                     onClick={() => void syncModelingData(false)}
                     aria-busy={modelingSyncMode === 'quick'}
-                    className={`bg-sky-500 hover:bg-sky-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                    className={`relative mb-5 bg-sky-500 hover:bg-sky-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
                       modelingSyncMode === 'quick' ? 'animate-pulse ring-2 ring-sky-200' : ''
                     }`}
                   >
                     {modelingSyncMode === 'quick' ? 'Quick syncing…' : 'Quick Sync'}
+                    <SyncTimeBadge value={lastSyncTimes.quick} />
                   </button>
                   <button
                     type="button"
@@ -1314,65 +1368,85 @@ export default function Home() {
                     disabled={leagueFilter === 'NFL' || modelingSyncMode !== null || isDevTestMode}
                     onClick={() => void syncModelingData(true)}
                     aria-busy={modelingSyncMode === 'full'}
-                    className={`bg-violet-500 hover:bg-violet-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-[11px] ${
+                    className={`relative mb-5 bg-violet-500 hover:bg-violet-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-[11px] ${
                       modelingSyncMode === 'full' ? 'animate-pulse ring-2 ring-violet-200' : ''
                     }`}
                   >
                     {modelingSyncMode === 'full' ? 'Full syncing…' : 'Full Modeling Sync'}
+                    <SyncTimeBadge value={lastSyncTimes.full} />
                   </button>
                   <a
                     href="/api/ncaaf/export"
                     title={leagueFilter === 'NFL' ? 'Select NCAA to enable NCAAF export.' : 'Download the enriched player-prop, injury, and season-stat table as CSV.'}
                     aria-disabled={leagueFilter === 'NFL'}
                     onClick={(event) => {
-                      if (leagueFilter === 'NFL') event.preventDefault();
+                      if (leagueFilter === 'NFL') {
+                        event.preventDefault();
+                      } else {
+                        markSynced('csv');
+                      }
                     }}
-                    className={`font-bold px-3 py-1.5 rounded-lg text-[11px] border ${
+                    className={`relative mb-5 font-bold px-3 py-1.5 rounded-lg text-[11px] border ${
                       leagueFilter === 'NFL'
                         ? 'pointer-events-none border-slate-700 bg-slate-800 text-slate-500'
                         : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
                     }`}
                   >
                     Download CSV
+                    <SyncTimeBadge value={lastSyncTimes.csv} />
                   </a>
                   <a
                     href="/api/ncaaf/modeling.csv"
                     title={leagueFilter === 'NFL' ? 'Select NCAA to enable NCAAF modeling export.' : 'Download the complete provenance-prefixed modeling feature matrix as CSV.'}
                     aria-disabled={leagueFilter === 'NFL'}
                     onClick={(event) => {
-                      if (leagueFilter === 'NFL') event.preventDefault();
+                      if (leagueFilter === 'NFL') {
+                        event.preventDefault();
+                      } else {
+                        markSynced('modelingCsv');
+                      }
                     }}
-                    className={`font-bold px-3 py-1.5 rounded-lg text-[11px] border ${
+                    className={`relative mb-5 font-bold px-3 py-1.5 rounded-lg text-[11px] border ${
                       leagueFilter === 'NFL'
                         ? 'pointer-events-none border-slate-700 bg-slate-800 text-slate-500'
                         : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
                     }`}
                   >
                     Download Modeling CSV
+                    <SyncTimeBadge value={lastSyncTimes.modelingCsv} />
                   </a>
                   <a
                     href="/api/ncaaf/data-dictionary.csv"
                     title={leagueFilter === 'NFL' ? 'Select NCAA to enable the NCAAF data dictionary.' : 'Download definitions, source endpoints, categories, descriptions, and units for every modeling column.'}
                     aria-disabled={leagueFilter === 'NFL'}
                     onClick={(event) => {
-                      if (leagueFilter === 'NFL') event.preventDefault();
+                      if (leagueFilter === 'NFL') {
+                        event.preventDefault();
+                      } else {
+                        markSynced('dictionary');
+                      }
                     }}
-                    className={`text-[11px] underline ${
+                    className={`relative mb-5 text-[11px] underline ${
                       leagueFilter === 'NFL'
                         ? 'pointer-events-none text-slate-600'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     Data dictionary CSV
+                    <SyncTimeBadge value={lastSyncTimes.dictionary} />
                   </a>
                   <button
                     type="button"
                     title={leagueFilter === 'NFL' ? 'Select NCAA to enable the NCAAF source legend.' : 'Show or hide the in-app source registry, endpoint lineage, categories, descriptions, and units.'}
                     disabled={leagueFilter === 'NFL'}
-                    onClick={() => setShowDataLegend((value) => !value)}
-                    className="text-sky-300 hover:text-sky-200 disabled:text-slate-600 disabled:cursor-not-allowed text-[11px] font-semibold"
+                    onClick={() => {
+                      markSynced('legend');
+                      setShowDataLegend((value) => !value);
+                    }}
+                    className="relative mb-5 text-sky-300 hover:text-sky-200 disabled:text-slate-600 disabled:cursor-not-allowed text-[11px] font-semibold"
                   >
                     {showDataLegend ? 'Hide' : 'Show'} Data Sources & Column Legend
+                    <SyncTimeBadge value={lastSyncTimes.legend} />
                   </button>
                 </div>
                 {leagueFilter !== 'NFL' && ncaafSummary?.warnings.length ? (
