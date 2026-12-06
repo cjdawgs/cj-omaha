@@ -91,6 +91,14 @@ interface PropRecord {
       sourcesMissing: string[];
       seasonUsed: number;
       syncedAt: string;
+      sourceDetails?: Array<{
+        id: string;
+        label: string;
+        status: 'active' | 'feed_loaded_no_player_match' | 'not_applicable' | 'unavailable' | 'pending_detail';
+        rowsLoaded: number;
+        playerMatched: boolean;
+        reason: string;
+      }>;
     };
     gsisId: string | null;
     pfrId: string | null;
@@ -292,6 +300,38 @@ const getConfidenceTier = (score: number) => {
   if (score >= 60) return { label: 'Strong', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
   if (score >= 55) return { label: 'Watchlist', color: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
   return { label: 'Pass', color: 'bg-slate-700/40 text-slate-400 border-slate-600/40' };
+};
+
+const NFL_SOURCE_LABELS: Record<string, string> = {
+  nflverse_stats_player: 'Weekly player stats',
+  nflverse_snap_counts: 'Snap counts',
+  nflverse_ngs: 'Next-Gen Stats',
+  nflverse_team_stats: 'Team defense / pace',
+  nflverse_schedules: 'Schedules / venue',
+  nflverse_identity_bridge: 'Player ID bridge',
+  nflverse_injuries_espn: 'Injuries (nflverse + ESPN)',
+  open_meteo: 'Open-Meteo kickoff weather',
+  odds_api_espn_scoreboard: 'Odds API + ESPN scoreboard',
+};
+
+const getNflSourceDetails = (
+  dataSources: NonNullable<PropRecord['nflModel32']>['dataSources'],
+) => {
+  if (dataSources?.sourceDetails?.length) return dataSources.sourceDetails;
+  const loaded = new Set(dataSources?.sourcesLoaded ?? []);
+  const missing = new Set(dataSources?.sourcesMissing ?? []);
+  return Object.keys(NFL_SOURCE_LABELS).map((id) => ({
+    id,
+    label: NFL_SOURCE_LABELS[id],
+    status: loaded.has(id) ? 'active' as const : 'pending_detail' as const,
+    rowsLoaded: 0,
+    playerMatched: loaded.has(id),
+    reason: missing.has(id)
+      ? 'Previous sync did not retain feed-level health for this slot. Refresh NFL 3.2 to distinguish a healthy no-match from an unavailable feed.'
+      : loaded.has(id)
+        ? 'Feed row used by the previous NFL 3.2 sync.'
+        : 'No per-source detail was retained by the previous NFL 3.2 sync.',
+  }));
 };
 
 type DisplayPropRecord = Omit<PropRecord, 'direction'> & {
@@ -1919,20 +1959,49 @@ export default function Home() {
                                   </span>
                                   <details className="rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-[9px] text-slate-300">
                                     <summary className="cursor-pointer font-semibold text-sky-200">
-                                      Data Sources Active ({prop.nflModel32.dataSources?.sourcesLoaded.length ?? 0}/
-                                      {prop.nflModel32.dataSources?.sourcesAttempted ?? 9})
+                                      Data Sources: {prop.nflModel32.dataSources?.sourcesLoaded.length ?? 0} active ·{' '}
+                                      {getNflSourceDetails(prop.nflModel32.dataSources).filter((source) =>
+                                        source.status === 'active'
+                                        || source.status === 'feed_loaded_no_player_match'
+                                      ).length ?? 0}/9 feeds healthy
                                     </summary>
-                                    <div className="mt-1 space-y-0.5">
-                                      {(prop.nflModel32.dataSources?.sourcesLoaded ?? []).map((source) => (
-                                        <div key={source} className="text-emerald-300">
-                                          ✓ {source}
+                                    <div className="mt-1 space-y-1">
+                                      {getNflSourceDetails(prop.nflModel32.dataSources).map((source) => (
+                                        <div key={source.id} className="rounded border border-slate-800/80 px-1.5 py-1">
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="font-semibold text-slate-200">{source.label}</span>
+                                            <span className={
+                                              source.status === 'active'
+                                                ? 'text-emerald-300'
+                                                : source.status === 'feed_loaded_no_player_match'
+                                                  ? 'text-sky-300'
+                                                  : source.status === 'not_applicable'
+                                                    ? 'text-amber-300'
+                                                    : source.status === 'pending_detail'
+                                                      ? 'text-amber-300'
+                                                    : 'text-red-300'
+                                            }>
+                                              {source.status === 'active'
+                                                ? 'ACTIVE'
+                                                : source.status === 'feed_loaded_no_player_match'
+                                                  ? 'HEALTHY / NO PLAYER ROW'
+                                                  : source.status === 'not_applicable'
+                                                    ? 'NOT APPLICABLE'
+                                                    : source.status === 'pending_detail'
+                                                      ? 'REFRESH NEEDED'
+                                                      : 'UNAVAILABLE'}
+                                            </span>
+                                          </div>
+                                          <div className="text-slate-500">
+                                            {source.rowsLoaded.toLocaleString()} rows loaded · {source.reason}
+                                          </div>
                                         </div>
                                       ))}
-                                      {(prop.nflModel32.dataSources?.sourcesMissing ?? []).map((source) => (
-                                        <div key={source} className="text-slate-500">
-                                          Missing: {source}
+                                      {!prop.nflModel32.dataSources?.sourceDetails?.length ? (
+                                        <div className="text-amber-300">
+                                          Showing all nine legacy slots. Run Sync NFL 3.2 to replace “Refresh Needed” with live feed health and row counts.
                                         </div>
-                                      ))}
+                                      ) : null}
                                     </div>
                                     <div className="mt-1 border-t border-slate-800 pt-1 text-slate-400">
                                       Season {prop.nflModel32.dataSources?.seasonUsed ?? prop.nflModel32.season}

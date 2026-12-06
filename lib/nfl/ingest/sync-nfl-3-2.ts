@@ -198,7 +198,7 @@ export async function syncNfl32(
     };
   }
 
-  const [identity, nflverseInjuries, contexts, espnTeams] = await Promise.all([
+  const [identity, nflverseInjuries, contextResult, espnTeams] = await Promise.all([
     loadNflIdentityBridge(season, sourceFetch).catch((error) => {
       warnings.push(`NFL identity bridge unavailable: ${String(error)}`);
       return {
@@ -214,13 +214,20 @@ export async function syncNfl32(
     }),
     loadNflGameContexts(season, options.slateDate, sourceFetch).catch((error) => {
       warnings.push(`NFL game context unavailable: ${String(error)}`);
-      return new Map();
+      return {
+        contexts: new Map(),
+        sourceRows: {
+          nflverse_team_stats: 0,
+          nflverse_schedules: 0,
+        },
+      };
     }),
     loadEspnTeams(options.slateDate, sourceFetch).catch((error) => {
       warnings.push(`ESPN NFL teams unavailable: ${String(error)}`);
       return [];
     }),
   ]);
+  const contexts = contextResult.contexts;
   warnings.push(...identity.warnings.map((warning) =>
     `NFL identity bridge partial: ${warning}`
   ));
@@ -239,8 +246,8 @@ export async function syncNfl32(
     nflverseInjuries.size + espnInjuries.size;
   sourceRows.odds_api_espn_scoreboard =
     props.filter((prop) => prop.source === 'odds_api').length + espnTeams.length;
-  sourceRows.nflverse_team_stats = contexts.size;
-  sourceRows.nflverse_schedules = contexts.size;
+  sourceRows.nflverse_team_stats = contextResult.sourceRows.nflverse_team_stats;
+  sourceRows.nflverse_schedules = contextResult.sourceRows.nflverse_schedules;
   const observedSources = new Set<NflDataSourceId>(
     base.sourceHealth.filter((item) => item.loaded).map((item) => item.source)
   );
@@ -351,7 +358,7 @@ export async function syncNfl32(
     const oppositeOdds = counterpartOdds.get(
       `${marketKey}:${prop.direction === 'over' ? 'under' : 'over'}`
     ) ?? null;
-    const dataSources = buildNflDataSources(season, {
+    const playerSourceHealth = {
       nflverse_stats_player: payload.rolling.sampleSize > 0,
       nflverse_snap_counts: payload.rolling.snapShare !== null,
       nflverse_ngs: advancedUsage !== null && (
@@ -369,6 +376,73 @@ export async function syncNfl32(
       nflverse_injuries_espn: nflverseInjuries.size > 0 || espnInjuries.size > 0,
       open_meteo: enhancedWeather !== null && !enhancedWeather.isDome,
       odds_api_espn_scoreboard: prop.source === 'odds_api' || espnTeams.length > 0,
+    } as const;
+    const sourceDetail = (
+      source: NflDataSourceId,
+      playerMatched: boolean,
+      notApplicableReason?: string,
+    ) => {
+      const rowsLoaded = sourceRows[source];
+      const notApplicable = Boolean(notApplicableReason);
+      return {
+        status: notApplicable
+          ? 'not_applicable' as const
+          : playerMatched
+            ? 'active' as const
+            : rowsLoaded > 0
+              ? 'feed_loaded_no_player_match' as const
+              : 'unavailable' as const,
+        rowsLoaded,
+        playerMatched,
+        reason: notApplicableReason ?? (
+          playerMatched
+            ? 'Feed row used in this projection.'
+            : rowsLoaded > 0
+              ? 'Feed loaded successfully, but no applicable row matched this player.'
+              : 'Feed was unavailable or returned no usable rows during sync.'
+        ),
+      };
+    };
+    const dataSources = buildNflDataSources(season, playerSourceHealth, {
+      nflverse_stats_player: sourceDetail(
+        'nflverse_stats_player',
+        playerSourceHealth.nflverse_stats_player,
+      ),
+      nflverse_snap_counts: sourceDetail(
+        'nflverse_snap_counts',
+        playerSourceHealth.nflverse_snap_counts,
+      ),
+      nflverse_ngs: sourceDetail(
+        'nflverse_ngs',
+        playerSourceHealth.nflverse_ngs,
+      ),
+      nflverse_team_stats: sourceDetail(
+        'nflverse_team_stats',
+        playerSourceHealth.nflverse_team_stats,
+      ),
+      nflverse_schedules: sourceDetail(
+        'nflverse_schedules',
+        playerSourceHealth.nflverse_schedules,
+      ),
+      nflverse_identity_bridge: sourceDetail(
+        'nflverse_identity_bridge',
+        playerSourceHealth.nflverse_identity_bridge,
+      ),
+      nflverse_injuries_espn: sourceDetail(
+        'nflverse_injuries_espn',
+        playerSourceHealth.nflverse_injuries_espn,
+      ),
+      open_meteo: sourceDetail(
+        'open_meteo',
+        playerSourceHealth.open_meteo,
+        enhancedWeather?.isDome || weather.isDome
+          ? 'Indoor/closed-roof game: weather is not applicable; neutral multipliers were used.'
+          : undefined,
+      ),
+      odds_api_espn_scoreboard: sourceDetail(
+        'odds_api_espn_scoreboard',
+        playerSourceHealth.odds_api_espn_scoreboard,
+      ),
     });
     dataSources.sourcesLoaded.forEach((source) => observedSources.add(source));
     const projection = calculateNfl32EnhancedProjection({

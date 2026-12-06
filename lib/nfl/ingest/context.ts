@@ -140,5 +140,11 @@ export async function loadNflGameContexts(
     contextFor(home, away, true);
     contextFor(away, home, false);
   }
-  return contexts;
+  return {
+    contexts,
+    sourceRows: {
+      nflverse_team_stats: teamStats.length,
+      nflverse_schedules: schedules.length,
+    },
+  };
 }
