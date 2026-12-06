@@ -1108,29 +1108,50 @@ export default function Home() {
                 </div>
                 {lookbackSummary && (
                   <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                    <div className="group relative rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
                       <span className="block text-slate-500">Full slate</span>
                       <strong className="text-slate-200">{lookbackSummary.settled}/{lookbackSummary.total} settled</strong>
+                      <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 hidden w-72 rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl group-hover:block">
+                        Settled props are rows with official hit or miss results. The total includes every
+                        persisted prediction for this date, regardless of the table&apos;s search, Top-N,
+                        league, or time-slot display filters. Pending and pushed rows are excluded from the
+                        directional hit-rate denominator.
+                      </span>
                     </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                    <div className="group relative rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
                       <span className="block text-slate-500">Average model score</span>
                       <strong className="text-slate-200">{lookbackSummary.averageModelScore ?? '—'}/100</strong>
+                      <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 hidden w-72 rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl group-hover:block">
+                        Average of the Model 3.2 score captured for each full-slate prediction. The score
+                        measures available evidence and model strength; it is not itself a predicted win
+                        probability or guaranteed hit rate.
+                      </span>
                     </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                    <div className="group relative rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
                       <span className="block text-slate-500">Net units</span>
                       <strong className={lookbackSummary.netUnits != null && lookbackSummary.netUnits >= 0
                         ? 'text-emerald-300'
                         : 'text-red-300'}>
                         {lookbackSummary.netUnits == null ? '—' : `${lookbackSummary.netUnits > 0 ? '+' : ''}${lookbackSummary.netUnits}`}
                       </strong>
+                      <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 hidden w-72 rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl group-hover:block">
+                        Simulated one-unit performance using each captured American-odds price. A loss is
+                        -1 unit, a push is 0, and a win returns the book price (for example, -110 wins
+                        +0.91 units; +150 wins +1.50 units). Rows without a valid price are excluded.
+                      </span>
                     </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                    <div className="group relative rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
                       <span className="block text-slate-500">Return on investment</span>
                       <strong className="text-slate-200">
                         {lookbackSummary.roi == null ? '—' : `${lookbackSummary.roi > 0 ? '+' : ''}${lookbackSummary.roi}%`}
                       </strong>
+                      <span className="pointer-events-none absolute left-0 top-full z-50 mt-2 hidden w-72 rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl group-hover:block">
+                        Net units divided by total one-unit wagers that had both a final result and a valid
+                        captured price. Positive ROI means the slate&apos;s historical returns exceeded its
+                        unit risk; this is a simulation, not a guaranteed betting return.
+                      </span>
                     </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                    <div className="group relative rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
                       <span className="block text-slate-500">Snapshot quality</span>
                       <strong className="text-slate-200">{lookbackSummary.preGameCount} pre-game</strong>
                       {lookbackSummary.reconstructedCount > 0 && (
@@ -1138,6 +1159,11 @@ export default function Home() {
                           {lookbackSummary.reconstructedCount} reconstructed
                         </span>
                       )}
+                      <span className="pointer-events-none absolute right-0 top-full z-50 mt-2 hidden w-72 rounded-lg border border-slate-700 bg-slate-950 p-3 text-[11px] font-normal leading-relaxed text-slate-300 shadow-xl group-hover:block">
+                        Pre-game snapshots were saved before kickoff and are clean backtest evidence.
+                        Reconstructed snapshots were built later from retained odds and as-of model inputs;
+                        they help analyze this historical slate but should be interpreted cautiously.
+                      </span>
                     </div>
                   </div>
                 )}
@@ -1202,9 +1228,9 @@ export default function Home() {
                         key={prop.id}
                         className={`transition-colors ${
                           isHistoricalSlate && prop.resultStatus === 'hit'
-                            ? 'bg-emerald-500/[0.07] hover:bg-emerald-500/[0.11] shadow-[inset_3px_0_0_0_rgba(52,211,153,0.45)]'
+                              ? 'bg-emerald-500/10 hover:bg-emerald-500/[0.14] outline outline-1 -outline-offset-1 outline-emerald-500/40'
                             : isHistoricalSlate && prop.resultStatus === 'miss'
-                              ? 'bg-red-500/[0.06] hover:bg-red-500/[0.10] shadow-[inset_3px_0_0_0_rgba(248,113,113,0.40)]'
+                                ? 'bg-red-500/10 hover:bg-red-500/[0.14] outline outline-1 -outline-offset-1 outline-red-500/40'
                               : 'hover:bg-slate-800/40'
                         }`}
                       >
@@ -1275,7 +1301,27 @@ export default function Home() {
                               </span>
                             </span>
                           </td>
-                        <td className="py-3.5 px-4 font-bold text-slate-100">{prop.player} ({prop.team})</td>
+                        <td className="py-3.5 px-4 font-bold text-slate-100">
+                          {isHistoricalSlate && (
+                            <span
+                              className={`mb-1 block w-fit rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                prop.resultStatus === 'hit'
+                                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                                  : prop.resultStatus === 'miss'
+                                    ? 'border-red-500/40 bg-red-500/10 text-red-300'
+                                    : 'border-slate-700 bg-slate-800/60 text-slate-400'
+                              }`}
+                              title={prop.actualStatValue == null
+                                ? 'No finalized game stat is available for this prop yet.'
+                                : `Official actual: ${prop.actualStatValue}; betting line: ${prop.sportsbookLine}; result: ${prop.resultStatus.toUpperCase()}.`}
+                            >
+                              {prop.actualStatValue == null
+                                ? 'Pending official result'
+                                : `Actual ${prop.actualStatValue} · ${prop.resultStatus.toUpperCase()}`}
+                            </span>
+                          )}
+                          <span>{prop.player} ({prop.team})</span>
+                        </td>
                         <td className="py-3.5 px-4 text-slate-300">{prop.propType}</td>
                         <td className="py-3.5 px-4 text-slate-200">
                           {prop.sportsbookLine}
@@ -1294,24 +1340,6 @@ export default function Home() {
                               : 'NOT SET'}
                             {prop.odds && (
                               <span className="block text-[10px] font-normal text-slate-500">Market price: {prop.odds}</span>
-                            )}
-                            {isHistoricalSlate && (
-                              <span
-                                className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                                  prop.resultStatus === 'hit'
-                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                    : prop.resultStatus === 'miss'
-                                      ? 'border-red-500/30 bg-red-500/10 text-red-300'
-                                      : 'border-slate-700 bg-slate-800/60 text-slate-400'
-                                }`}
-                                title={prop.actualStatValue == null
-                                  ? 'No finalized game stat is available for this prop yet.'
-                                  : `Actual result: ${prop.actualStatValue}; prop line: ${prop.sportsbookLine}.`}
-                              >
-                                {prop.actualStatValue == null
-                                  ? 'Pending'
-                                  : `Actual ${prop.actualStatValue} · ${prop.resultStatus.toUpperCase()}`}
-                              </span>
                             )}
                           </td>
                         <td className="py-3.5 px-4">
