@@ -161,7 +161,7 @@ interface PropRecord {
       confidenceTier: string;
       confidenceScore: number;
       expectedValue: number;
-      drivers: string[];
+      drivers?: string[];
       weatherMultiplier: number;
       components: Array<{
         key: string;
@@ -324,6 +324,18 @@ const getConfidenceTier = (score: number) => {
   if (score >= 60) return { label: 'Strong', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
   if (score >= 55) return { label: 'Watchlist', color: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
   return { label: 'Pass', color: 'bg-slate-700/40 text-slate-400 border-slate-600/40' };
+};
+
+const formatSelectedSlateDate = (date: string) => {
+  const parsed = new Date(`${date}T12:00:00Z`);
+  if (!Number.isFinite(parsed.getTime())) return date;
+  return new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    month: '2-digit',
+    day: '2-digit',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(parsed);
 };
 
 const NFL_SOURCE_LABELS: Record<string, string> = {
@@ -1310,6 +1322,9 @@ export default function Home() {
                     onChange={(e) => setSelectedDate(e.target.value)}
                     className="bg-transparent text-slate-200 focus:outline-none"
                   />
+                  <span className="text-[10px] font-semibold text-sky-300">
+                    {formatSelectedSlateDate(selectedDate)}
+                  </span>
                   <button
                     type="button"
                     title="Return the slate date to today in Eastern time."
@@ -1516,7 +1531,12 @@ export default function Home() {
                         await fetchProps();
                         await fetchFeedCredits();
                         markSynced('slate');
-                        setSlateStatus(data.message || `Loaded ${data.count || 0} current props.`);
+                        setSlateStatus(
+                          data.message
+                          || (data.mode === 'cached'
+                            ? `Loaded ${data.count || 0} retained props for ${formatSelectedSlateDate(selectedDate)}.`
+                            : `Loaded ${data.count || 0} current props.`)
+                        );
                       } else {
                         setSlateStatus(data.message || data.error || 'Unable to load the current slate.');
                       }
@@ -2129,7 +2149,7 @@ export default function Home() {
                                       </span>
                                     ))}
                                   </span>
-                                  {prop.nflModel32.projection.drivers.length ? (
+                                  {prop.nflModel32.projection.drivers?.length ? (
                                     <span className="block mt-2 text-slate-400">
                                       Drivers: {prop.nflModel32.projection.drivers.join(' · ')}
                                     </span>
