@@ -1190,13 +1190,15 @@ export default function Home() {
                     className="w-44 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-emerald-500"
                     aria-label="Teams to sync"
                   />
-                  {leagueFilter !== 'NFL' && (
+                  {
                     <button
                       type="button"
-                      title={isDevTestMode
+                      title={leagueFilter === 'NFL'
+                        ? 'Select NCAA to enable the NCAAF data sync.'
+                        : isDevTestMode
                         ? 'Disabled in DEV / Test Mode to protect Odds and CFBD credits.'
                         : 'Sync props, season stats, and injuries for the selected team/date/form scope.'}
-                      disabled={isSyncingNcaaf || isDevTestMode}
+                      disabled={leagueFilter === 'NFL' || isSyncingNcaaf || isDevTestMode}
                       onClick={syncNcaafData}
                       aria-busy={isSyncingNcaaf}
                       className={`bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
@@ -1205,14 +1207,16 @@ export default function Home() {
                     >
                       {isSyncingNcaaf ? 'Syncing…' : 'Sync NCAAF Data'}
                     </button>
-                  )}
-                  {leagueFilter !== 'NCAA' && (
+                  }
+                  {
                     <button
                       type="button"
-                      title={isDevTestMode
+                      title={leagueFilter === 'NCAA'
+                        ? 'Select NFL to enable NFL 3.2 modeling.'
+                        : isDevTestMode
                         ? 'Disabled in DEV / Test Mode to protect remote retrieval.'
                         : 'Load nflverse rolling usage/EPA, Next Gen Stats, snap shares, defensive EPA, and Open-Meteo weather into NFL 3.2.'}
-                      disabled={isSyncingNfl32 || isDevTestMode}
+                      disabled={leagueFilter === 'NCAA' || isSyncingNfl32 || isDevTestMode}
                       onClick={syncNfl32Data}
                       aria-busy={isSyncingNfl32}
                       className={`bg-blue-500 hover:bg-blue-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-[11px] ${
@@ -1221,13 +1225,15 @@ export default function Home() {
                     >
                       {isSyncingNfl32 ? 'Building NFL 3.2…' : 'Sync NFL 3.2'}
                     </button>
-                  )}
-                  {leagueFilter !== 'NFL' && <button
+                  }
+                  <button
                     type="button"
-                    title={isDevTestMode
+                    title={leagueFilter === 'NFL'
+                      ? 'Select NCAA to enable Quick Sync.'
+                      : isDevTestMode
                       ? 'Disabled in DEV / Test Mode to protect Odds and CFBD credits.'
                       : 'Fast refresh for props/injuries plus CFBD lines, implied totals, venue data, and Open-Meteo kickoff weather.'}
-                    disabled={modelingSyncMode !== null || isDevTestMode}
+                    disabled={leagueFilter === 'NFL' || modelingSyncMode !== null || isDevTestMode}
                     onClick={() => void syncModelingData(false)}
                     aria-busy={modelingSyncMode === 'quick'}
                     className={`bg-sky-500 hover:bg-sky-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold px-3 py-1.5 rounded-lg text-[11px] ${
@@ -1235,13 +1241,15 @@ export default function Home() {
                     }`}
                   >
                     {modelingSyncMode === 'quick' ? 'Quick syncing…' : 'Quick Sync'}
-                  </button>}
-                  {leagueFilter !== 'NFL' && <button
+                  </button>
+                  <button
                     type="button"
-                    title={isDevTestMode
+                    title={leagueFilter === 'NFL'
+                      ? 'Select NCAA to enable Full Modeling Sync.'
+                      : isDevTestMode
                       ? 'Disabled in DEV / Test Mode to protect CFBD credits.'
                       : 'Rebuild advanced CFBD team/player modeling and SportsDataverse EPA/WPA/QBR. No Odds API request is made by this modeling layer.'}
-                    disabled={modelingSyncMode !== null || isDevTestMode}
+                    disabled={leagueFilter === 'NFL' || modelingSyncMode !== null || isDevTestMode}
                     onClick={() => void syncModelingData(true)}
                     aria-busy={modelingSyncMode === 'full'}
                     className={`bg-violet-500 hover:bg-violet-400 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-[11px] ${
@@ -1249,36 +1257,61 @@ export default function Home() {
                     }`}
                   >
                     {modelingSyncMode === 'full' ? 'Full syncing…' : 'Full Modeling Sync'}
-                  </button>}
-                  {leagueFilter !== 'NFL' && <a
+                  </button>
+                  <a
                     href="/api/ncaaf/export"
-                    title="Download the enriched player-prop, injury, and season-stat table as CSV."
-                    className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
+                    title={leagueFilter === 'NFL' ? 'Select NCAA to enable NCAAF export.' : 'Download the enriched player-prop, injury, and season-stat table as CSV.'}
+                    aria-disabled={leagueFilter === 'NFL'}
+                    onClick={(event) => {
+                      if (leagueFilter === 'NFL') event.preventDefault();
+                    }}
+                    className={`font-bold px-3 py-1.5 rounded-lg text-[11px] border ${
+                      leagueFilter === 'NFL'
+                        ? 'pointer-events-none border-slate-700 bg-slate-800 text-slate-500'
+                        : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                    }`}
                   >
                     Download CSV
-                  </a>}
-                  {leagueFilter !== 'NFL' && <a
+                  </a>
+                  <a
                     href="/api/ncaaf/modeling.csv"
-                    title="Download the complete provenance-prefixed modeling feature matrix as CSV."
-                    className="bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold px-3 py-1.5 rounded-lg text-[11px] border border-slate-700"
+                    title={leagueFilter === 'NFL' ? 'Select NCAA to enable NCAAF modeling export.' : 'Download the complete provenance-prefixed modeling feature matrix as CSV.'}
+                    aria-disabled={leagueFilter === 'NFL'}
+                    onClick={(event) => {
+                      if (leagueFilter === 'NFL') event.preventDefault();
+                    }}
+                    className={`font-bold px-3 py-1.5 rounded-lg text-[11px] border ${
+                      leagueFilter === 'NFL'
+                        ? 'pointer-events-none border-slate-700 bg-slate-800 text-slate-500'
+                        : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                    }`}
                   >
                     Download Modeling CSV
-                  </a>}
-                  {leagueFilter !== 'NFL' && <a
+                  </a>
+                  <a
                     href="/api/ncaaf/data-dictionary.csv"
-                    title="Download definitions, source endpoints, categories, descriptions, and units for every modeling column."
-                    className="text-slate-400 hover:text-slate-200 text-[11px] underline"
+                    title={leagueFilter === 'NFL' ? 'Select NCAA to enable the NCAAF data dictionary.' : 'Download definitions, source endpoints, categories, descriptions, and units for every modeling column.'}
+                    aria-disabled={leagueFilter === 'NFL'}
+                    onClick={(event) => {
+                      if (leagueFilter === 'NFL') event.preventDefault();
+                    }}
+                    className={`text-[11px] underline ${
+                      leagueFilter === 'NFL'
+                        ? 'pointer-events-none text-slate-600'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
                   >
                     Data dictionary CSV
-                  </a>}
-                  {leagueFilter !== 'NFL' && <button
+                  </a>
+                  <button
                     type="button"
-                    title="Show or hide the in-app source registry, endpoint lineage, categories, descriptions, and units."
+                    title={leagueFilter === 'NFL' ? 'Select NCAA to enable the NCAAF source legend.' : 'Show or hide the in-app source registry, endpoint lineage, categories, descriptions, and units.'}
+                    disabled={leagueFilter === 'NFL'}
                     onClick={() => setShowDataLegend((value) => !value)}
-                    className="text-sky-300 hover:text-sky-200 text-[11px] font-semibold"
+                    className="text-sky-300 hover:text-sky-200 disabled:text-slate-600 disabled:cursor-not-allowed text-[11px] font-semibold"
                   >
                     {showDataLegend ? 'Hide' : 'Show'} Data Sources & Column Legend
-                  </button>}
+                  </button>
                 </div>
                 {leagueFilter !== 'NFL' && ncaafSummary?.warnings.length ? (
                   <span className="text-[11px] text-amber-300 max-w-md" role="status">
