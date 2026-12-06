@@ -132,6 +132,31 @@ const mergeSourceHealth = (health: NflSourceHealth[]) => {
   return sourceRows;
 };
 
+async function persistNflSyncStatus(summary: SyncNfl32Summary) {
+  await sql!`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `;
+  await sql!`
+    INSERT INTO app_settings (key, value)
+    VALUES ('sync_status', jsonb_build_object(
+      'nfl32',
+      ${new Date().toISOString()},
+      'nfl32_sources_loaded',
+      ${summary.sourcesLoaded.length},
+      'nfl32_sources_rows',
+      ${JSON.stringify(summary.sourceRows)}::jsonb
+    ))
+    ON CONFLICT (key) DO UPDATE SET
+      value = COALESCE(app_settings.value, '{}'::jsonb)
+        || EXCLUDED.value,
+      updated_at = CURRENT_TIMESTAMP
+  `;
+}
+
 export async function syncNfl32(
   options: SyncNfl32Options,
   fetchImpl: typeof fetch = fetch,
@@ -174,7 +199,7 @@ export async function syncNfl32(
     const loaded = base.sourceHealth
       .filter((item) => item.loaded)
       .map((item) => item.source);
-    return {
+    const summary: SyncNfl32Summary = {
       slateDate: options.slateDate,
       active_season: base.active_season,
       window: base.window,
@@ -196,6 +221,8 @@ export async function syncNfl32(
       ) as NflDataSourceId[],
       sourceRows,
     };
+    await persistNflSyncStatus(summary);
+    return summary;
   }
 
   const [identity, nflverseInjuries, contextResult, espnTeams] = await Promise.all([
@@ -525,7 +552,7 @@ export async function syncNfl32(
     `;
     enhanced += 1;
   }
-  return {
+  const summary: SyncNfl32Summary = {
     slateDate: options.slateDate,
     active_season: base.active_season,
     window: base.window,
@@ -549,4 +576,6 @@ export async function syncNfl32(
       .filter((source) => !observedSources.has(source)),
     sourceRows,
   };
+  await persistNflSyncStatus(summary);
+  return summary;
 }

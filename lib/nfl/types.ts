@@ -57,8 +57,8 @@ export interface NflAdvancedUsage {
   routeSeparation: number | null;
 }
 
-export const normalizeNflValue = (value: string) =>
-  value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+export const normalizeNflValue = (value: unknown) =>
+  String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export const nflNumber = (value: unknown): number | null => {

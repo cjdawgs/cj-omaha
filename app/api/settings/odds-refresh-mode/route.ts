@@ -18,6 +18,12 @@ async function response(mode: OddsRefreshMode) {
       )::int AS nfl_model_32
     FROM app_props
   `;
+  const marketRows = await sql`
+    SELECT "propType", count(*)::int AS count
+    FROM app_props
+    GROUP BY "propType"
+    ORDER BY "propType"
+  `;
   return NextResponse.json({
     mode,
     retainedRows: {
@@ -26,6 +32,9 @@ async function response(mode: OddsRefreshMode) {
       ncaaf: retention[0]?.ncaaf ?? 0,
       nflModel32: retention[0]?.nfl_model_32 ?? 0,
     },
+    marketCoverage: Object.fromEntries(
+      marketRows.map((row) => [String(row.propType), Number(row.count)])
+    ),
   });
 }
 

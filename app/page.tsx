@@ -185,6 +185,10 @@ interface FeedCredits {
   credits_remaining: number | null;
   last_request_credits: number;
   refreshed_at?: string;
+  last_sync_times?: Partial<Record<SyncAction, string>> & {
+    nfl32_sources_loaded?: number;
+    nfl32_sources_rows?: Record<string, number>;
+  };
 }
 
 interface OddsModeResponse {
@@ -195,6 +199,7 @@ interface OddsModeResponse {
     ncaaf: number;
     nflModel32: number;
   };
+  marketCoverage?: Record<string, number>;
   error?: string;
 }
 
@@ -547,7 +552,7 @@ const normalizeLegacyNflScore = (
   prop: DisplayPropRecord,
 ): { score: number; completeness: number; alignment: number } | null => {
   const projection = prop.nflModel32?.projection;
-  if (!projection || Array.isArray(projection.drivers)) return null;
+  if (!projection) return null;
   const sampleSize = prop.nflModel32?.rolling.sampleSize ?? 0;
   const loaded = new Set(prop.nflModel32?.dataSources?.sourcesLoaded ?? []);
   const isKicking = /Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt/.test(
@@ -645,6 +650,7 @@ export default function Home() {
   const [isDevTestMode, setIsDevTestMode] = useState(false);
   const [oddsRefreshMode, setOddsRefreshMode] = useState<'cached' | 'live'>('cached');
   const [retainedRows, setRetainedRows] = useState<OddsModeResponse['retainedRows']>();
+  const [retainedMarketCoverage, setRetainedMarketCoverage] = useState<Record<string, number>>({});
   const [isChangingOddsMode, setIsChangingOddsMode] = useState(false);
   const [testModeLoaded, setTestModeLoaded] = useState(false);
   const [dataDictionary, setDataDictionary] = useState<DataDictionaryEntry[]>([]);
@@ -780,6 +786,16 @@ export default function Home() {
       if (!response.ok) return;
       const data = await response.json();
       setFeedCredits(data);
+      if (data?.last_sync_times) {
+        setLastSyncTimes((current) => ({
+          ...current,
+          ...Object.fromEntries(
+            Object.entries(data.last_sync_times).filter(([, value]) =>
+              typeof value === 'string' && Number.isFinite(Date.parse(value))
+            )
+          ),
+        }));
+      }
     } catch (error) {
       console.error('Failed to fetch feed credit status:', error);
     }
@@ -864,6 +880,7 @@ export default function Home() {
         if (data.mode) {
           setOddsRefreshMode(data.mode);
           setRetainedRows(data.retainedRows);
+          setRetainedMarketCoverage(data.marketCoverage ?? {});
         }
       })
       .catch((error) => console.error('Failed to load Odds refresh mode:', error));
@@ -1549,6 +1566,7 @@ export default function Home() {
                       }
                       setOddsRefreshMode(data.mode);
                       setRetainedRows(data.retainedRows);
+                      setRetainedMarketCoverage(data.marketCoverage ?? {});
                       setSlateStatus(data.mode === 'cached'
                         ? 'Odds API switched to CACHE ONLY. Future sessions and scheduled jobs will use retained Neon data without paid requests.'
                         : 'Odds API switched to LIVE. Auto-load and NCAAF sync may now spend credits.');
@@ -1618,6 +1636,20 @@ export default function Home() {
                   Retained: {retainedRows?.total ?? '—'} rows · {retainedRows?.nflModel32 ?? '—'} NFL 3.2 ·
                   {' '}{retainedRows?.ncaaf ?? '—'} NCAAF · {retainedRows?.nfl ?? '—'} NFL
                 </span>
+                <span className="text-[10px] text-slate-500">
+                  Specialty markets retained: K{' '}
+                  {(retainedMarketCoverage['Field Goals Made'] ?? 0)
+                    + (retainedMarketCoverage['Kicking Points'] ?? 0)}
+                  {' · '}P{' '}
+                  {(retainedMarketCoverage.Punts ?? 0)
+                    + (retainedMarketCoverage['Punt Yards'] ?? 0)
+                    + (retainedMarketCoverage['Punt Average'] ?? 0)
+                    + (retainedMarketCoverage['Longest Punt'] ?? 0)}
+                  {' · '}DEF{' '}
+                  {(retainedMarketCoverage['Tackles + Assists'] ?? 0)
+                    + (retainedMarketCoverage.Sacks ?? 0)
+                    + (retainedMarketCoverage['Defensive Interceptions'] ?? 0)}
+                </span>
                 {slateStatus && (
                   <span className="text-xs text-slate-300" role="status">{slateStatus}</span>
                 )}
@@ -1666,7 +1698,11 @@ export default function Home() {
                     {leagueFilter === 'NFL' && (
                       <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-blue-500/20 rounded-lg px-3 py-1.5">
                         <strong className="text-blue-200">NFL 3.2 sources:</strong>
-                        nflverse + ESPN roster + Open-Meteo
+                        {feedCredits?.last_sync_times?.nfl32_sources_loaded ?? 0}/9 feeds loaded
+                        {' · '}latest rows{' '}
+                        {Object.values(feedCredits?.last_sync_times?.nfl32_sources_rows ?? {})
+                          .reduce((sum, value) => sum + value, 0)
+                          .toLocaleString()}
                       </span>
                     )}
                   </div>

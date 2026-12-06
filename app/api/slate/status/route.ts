@@ -11,6 +11,13 @@ export async function GET() {
   }
 
   await ensureAppPropsTable();
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `;
   const rows = await sql`
     SELECT league, slate_date, props_count, credits_spent, credits_used,
       credits_remaining, last_request_credits, mode, refreshed_at
@@ -19,5 +26,18 @@ export async function GET() {
     LIMIT 1
   `;
 
-  return NextResponse.json(rows[0] ?? null);
+  const syncStatus = await sql`
+    SELECT value
+    FROM app_settings
+    WHERE key = 'sync_status'
+  `;
+  return NextResponse.json({
+    ...(rows[0] ?? {
+      credits_spent: 0,
+      credits_used: null,
+      credits_remaining: null,
+      last_request_credits: 0,
+    }),
+    last_sync_times: syncStatus[0]?.value ?? {},
+  });
 }

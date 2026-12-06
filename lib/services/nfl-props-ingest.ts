@@ -153,8 +153,8 @@ interface EspnTeamContext {
   homeTeam: string | null;
 }
 
-const normalize = (value: string) =>
-  value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+const normalize = (value: unknown) =>
+  String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]/g, '');
 
 const numberValue = (value: unknown): number | null => {
