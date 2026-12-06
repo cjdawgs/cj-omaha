@@ -179,7 +179,7 @@ export async function syncNfl32(
       external_id, source,
       "propType" AS prop_type,
       "sportsbookLine"::float8 AS line,
-      odds, direction, "gameTime" AS game_time,
+      odds, direction, "gameTime"::text AS game_time,
       model_payload -> 'nfl32' AS payload
     FROM app_props
     WHERE sport_type = 'nfl'
@@ -289,7 +289,10 @@ export async function syncNfl32(
   const observedSources = new Set<NflDataSourceId>(
     base.sourceHealth.filter((item) => item.loaded).map((item) => item.source)
   );
-  const weatherCache = new Map<string, Awaited<ReturnType<typeof loadNflKickoffWeather>>>();
+  const weatherCache = new Map<
+    string,
+    Awaited<ReturnType<typeof loadNflKickoffWeather>> | null
+  >();
   let enhanced = 0;
   let identityMatches = 0;
   let injuryMatches = 0;
@@ -363,12 +366,14 @@ export async function syncNfl32(
           ));
           weatherRequests += 1;
         } catch (error) {
+          weatherCache.set(weatherKey, null);
           warnings.push(`NFL weather unavailable for ${context.homeTeam}: ${String(error)}`);
         }
       }
       enhancedWeather = weatherCache.get(weatherKey) ?? null;
       if (enhancedWeather) {
         sourceRows.open_meteo += 1;
+        observedSources.add('open_meteo');
       }
       if (enhancedWeather) {
         const multiplier = prop.prop_type.includes('Rushing')

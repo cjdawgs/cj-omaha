@@ -64,12 +64,15 @@ export function calculateNflWeatherMultipliers(weather: Pick<
 
 export async function loadNflKickoffWeather(
   homeTeam: string,
-  kickoff: string,
+  kickoff: string | Date,
   roof: string | null,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Nfl32EnhancedWeather> {
   const stadium = getNflStadium(homeTeam);
   if (!stadium) throw new Error(`No stadium mapping for ${homeTeam}`);
+  const kickoffMs = kickoff instanceof Date ? kickoff.getTime() : Date.parse(kickoff);
+  if (!Number.isFinite(kickoffMs)) throw new Error(`Invalid kickoff time: ${String(kickoff)}`);
+  const kickoffIso = new Date(kickoffMs).toISOString();
   const closedRoof = ['dome', 'closed', 'indoor'].includes((roof ?? '').toLowerCase());
   if (stadium.isDome || closedRoof) {
     return {
@@ -87,7 +90,7 @@ export async function loadNflKickoffWeather(
       stadium: stadium.name,
     };
   }
-  const kickoffDate = kickoff.slice(0, 10);
+  const kickoffDate = kickoffIso.slice(0, 10);
   const isHistorical = kickoffDate < new Date().toISOString().slice(0, 10);
   const response = await fetchImpl(
     (isHistorical
@@ -102,7 +105,6 @@ export async function loadNflKickoffWeather(
   const payload = await response.json() as { hourly?: Record<string, unknown[]> };
   const hourly = payload.hourly ?? {};
   const times = (hourly.time ?? []).map(String);
-  const kickoffMs = Date.parse(kickoff);
   let start = 0;
   let distance = Number.POSITIVE_INFINITY;
   times.forEach((time, index) => {

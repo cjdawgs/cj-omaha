@@ -629,7 +629,7 @@ export async function ingestNfl32(
       "propType" AS prop_type,
       "sportsbookLine"::float8 AS sportsbook_line,
       direction,
-      "gameTime" AS game_time,
+      "gameTime"::text AS game_time,
       bookmakers_count AS bookmaker_count,
       odds,
       model_payload
@@ -851,6 +851,7 @@ export async function ingestNfl32(
           isDome: false,
           stadium: stadium?.name ?? 'Unknown',
         };
+        if (stadium) weatherCache.set(`${stadium.name}:${prop.game_time}`, weather);
         warnings.push(error instanceof Error ? error.message : String(error));
       }
     }
