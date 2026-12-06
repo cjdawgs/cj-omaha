@@ -1389,15 +1389,41 @@ export default function Home() {
                   </span>
                 ) : null}
                 {leagueFilter !== 'NCAA' && nfl32Summary ? (
-                  <span className="text-[11px] text-blue-200 max-w-xl" role="status">
-                    NFL 3.2: {nfl32Summary.props_updated}/{nfl32Summary.props_considered} props updated ·
-                    {' '}{nfl32Summary.players_matched} players matched · {nfl32Summary.weather_requests} weather
-                    requests · {nfl32Summary.dome_games} dome props.
-                    {nfl32Summary.window
-                      ? ` Window ${nfl32Summary.window.start} → ${nfl32Summary.window.end}.`
-                      : ''}
-                    {nfl32Summary.warnings.length ? ` Warnings: ${nfl32Summary.warnings.join(' ')}` : ''}
-                  </span>
+                  <div
+                    className="w-full rounded-lg border border-blue-500/20 bg-blue-500/5 px-3 py-2 text-[11px] text-blue-200"
+                    role="status"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <strong>NFL 3.2 sync</strong>
+                      <span>{nfl32Summary.props_updated}/{nfl32Summary.props_considered} props updated</span>
+                      <span>{nfl32Summary.players_matched} players matched</span>
+                      <span>{nfl32Summary.weather_requests} weather requests</span>
+                      <span>{nfl32Summary.dome_games} dome props</span>
+                      {nfl32Summary.window && (
+                        <span className="text-slate-400">
+                          {nfl32Summary.window.start} → {nfl32Summary.window.end}
+                        </span>
+                      )}
+                      {nfl32Summary.warnings.length > 0 && (
+                        <span className="font-semibold text-amber-300">
+                          {new Set(nfl32Summary.warnings).size} warning
+                          {new Set(nfl32Summary.warnings).size === 1 ? '' : 's'}
+                        </span>
+                      )}
+                    </div>
+                    {nfl32Summary.warnings.length > 0 && (
+                      <details className="mt-1 text-amber-200/80">
+                        <summary className="cursor-pointer select-none text-amber-300">
+                          View sync details
+                        </summary>
+                        <ul className="mt-1 max-h-36 list-disc space-y-1 overflow-auto pl-5">
+                          {[...new Set(nfl32Summary.warnings)].map((warning) => (
+                            <li key={warning}>{warning}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
                 ) : null}
                 {leagueFilter !== 'NFL' && showDataLegend ? (
                   <details open className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3">
