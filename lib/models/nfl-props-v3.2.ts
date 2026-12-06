@@ -104,6 +104,9 @@ const normalCdf = (value: number) => {
 };
 
 const defenseMultiplier = (input: Nfl32ProjectionInput) => {
+  if (/(Interceptions|Tackles|Sacks|Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt)/.test(input.propType)) {
+    return 1;
+  }
   const isPass = input.propType.includes('Pass') || input.propType.includes('Receiving')
     || input.propType === 'Receptions';
   const epa = isPass ? input.defense.dropbackEpaAllowed : input.defense.rushEpaAllowed;
@@ -111,6 +114,9 @@ const defenseMultiplier = (input: Nfl32ProjectionInput) => {
 };
 
 const usageMultiplier = (input: Nfl32ProjectionInput) => {
+  if (/(Interceptions|Tackles|Sacks|Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt)/.test(input.propType)) {
+    return 1;
+  }
   const rolling = input.rolling;
   const isReceiving = input.propType.includes('Receiving') || input.propType === 'Receptions';
   const isRushing = input.propType.includes('Rushing');
@@ -126,6 +132,9 @@ const usageMultiplier = (input: Nfl32ProjectionInput) => {
 };
 
 const efficiencyMultiplier = (input: Nfl32ProjectionInput) => {
+  if (/(Interceptions|Tackles|Sacks|Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt)/.test(input.propType)) {
+    return 1;
+  }
   const cpoe = input.rolling.cpoe;
   const cpoeAdjustment = cpoe == null
     ? 1

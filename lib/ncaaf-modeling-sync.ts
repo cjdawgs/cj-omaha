@@ -150,10 +150,21 @@ async function getScopedProps(
         CASE prop."propType"
           WHEN 'Passing Yds' THEN 'player_pass_yds'
           WHEN 'Passing TDs' THEN 'player_pass_tds'
+          WHEN 'Pass Interceptions' THEN 'player_pass_interceptions'
+          WHEN 'Field Goals Made' THEN 'player_field_goals'
+          WHEN 'Kicking Points' THEN 'player_kicking_points'
+          WHEN 'Punts' THEN 'player_punts'
+          WHEN 'Punt Yards' THEN 'player_punt_yards'
+          WHEN 'Punt Average' THEN 'player_punt_average'
+          WHEN 'Longest Punt' THEN 'player_longest_punt'
+          WHEN 'Tackles + Assists' THEN 'player_tackles_assists'
+          WHEN 'Sacks' THEN 'player_sacks'
+          WHEN 'Defensive Interceptions' THEN 'player_interceptions'
           WHEN 'Pass Attempts' THEN 'player_pass_attempts'
           WHEN 'Pass Completions' THEN 'player_pass_completions'
           WHEN 'Rushing Yds' THEN 'player_rush_yds'
           WHEN 'Receiving Yds' THEN 'player_reception_yds'
+          WHEN 'Receiving Targets' THEN 'player_reception_targets'
           WHEN 'Receptions' THEN 'player_receptions'
           ELSE prop."propType"
         END AS market,

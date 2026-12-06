@@ -6,6 +6,16 @@ export const NFL_32_VARIANCE = {
   'Rushing Yds': 0.42,
   'Receiving Yds': 0.38,
   Receptions: 0.3,
+  'Pass Interceptions': 0.65,
+  'Field Goals Made': 0.55,
+  'Kicking Points': 0.42,
+  'Tackles + Assists': 0.38,
+  Sacks: 0.8,
+  'Defensive Interceptions': 1,
+  Punts: 0.32,
+  'Punt Yards': 0.3,
+  'Punt Average': 0.25,
+  'Longest Punt': 0.38,
 } as const;
 
 export const NFL_32_WEATHER_DECAY = {

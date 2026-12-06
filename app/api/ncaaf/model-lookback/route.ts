@@ -53,6 +53,13 @@ export async function GET(request: Request) {
             WHEN prediction.prop_type LIKE 'Passing%' OR prediction.prop_type LIKE 'Pass %' THEN 'passing'
             WHEN prediction.prop_type LIKE 'Receiving%' OR prediction.prop_type = 'Receptions' THEN 'receiving'
             WHEN prediction.prop_type LIKE 'Rushing%' THEN 'rushing'
+            WHEN prediction.prop_type IN ('Field Goals Made', 'Kicking Points') THEN 'kicking'
+            WHEN prediction.prop_type IN ('Punts', 'Punt Yards', 'Punt Average', 'Longest Punt') THEN 'punting'
+            WHEN prediction.prop_type IN (
+              'Tackles + Assists',
+              'Sacks',
+              'Defensive Interceptions'
+            ) THEN 'defensive'
             ELSE ''
           END
           AND stat.stat_type = CASE
@@ -61,6 +68,17 @@ export async function GET(request: Request) {
             WHEN prediction.prop_type = 'Pass Attempts' THEN 'ATT'
             WHEN prediction.prop_type = 'Pass Completions' THEN 'CMP'
             WHEN prediction.prop_type = 'Receptions' THEN 'REC'
+            WHEN prediction.prop_type = 'Receiving Targets' THEN 'TGT'
+            WHEN prediction.prop_type = 'Pass Interceptions' THEN 'INT'
+            WHEN prediction.prop_type = 'Field Goals Made' THEN 'FGM'
+            WHEN prediction.prop_type = 'Kicking Points' THEN 'PTS'
+            WHEN prediction.prop_type = 'Punts' THEN 'PUNTS'
+            WHEN prediction.prop_type = 'Punt Yards' THEN 'YDS'
+            WHEN prediction.prop_type = 'Punt Average' THEN 'AVG'
+            WHEN prediction.prop_type = 'Longest Punt' THEN 'LONG'
+            WHEN prediction.prop_type = 'Tackles + Assists' THEN 'TOT'
+            WHEN prediction.prop_type = 'Sacks' THEN 'SACKS'
+            WHEN prediction.prop_type = 'Defensive Interceptions' THEN 'INT'
             ELSE ''
           END
         LIMIT 1

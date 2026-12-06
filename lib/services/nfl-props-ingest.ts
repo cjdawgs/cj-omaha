@@ -15,6 +15,7 @@ import {
   type Nfl32RollingStats,
   type Nfl32Weather,
 } from '@/lib/models/nfl-props-v3.2';
+import { NFL_SPECIALTY_MARKET_BY_PROP } from '@/lib/nfl/markets';
 import {
   buildNflDataSources,
   type NflDataSources,
@@ -27,6 +28,8 @@ const PLAYER_STATS_URL = (season: number) =>
   `${NFLVERSE_BASE}/stats_player/stats_player_week_${season}.parquet`;
 const SNAP_COUNTS_URL = (season: number) =>
   `${NFLVERSE_BASE}/snap_counts/snap_counts_${season}.parquet`;
+const PBP_URL = (season: number) =>
+  `${NFLVERSE_BASE}/pbp/play_by_play_${season}.parquet`;
 const NEXTGEN_STATS_URLS = [
   `${NFLVERSE_BASE}/nextgen_stats/ngs_passing.parquet`,
   `${NFLVERSE_BASE}/nextgen_stats/ngs_receiving.parquet`,
@@ -115,6 +118,7 @@ interface PlayerWeek {
   week: number;
   passingYards: number | null;
   passingTds: number | null;
+  passingInterceptions: number | null;
   passingAttempts: number | null;
   completions: number | null;
   rushingYards: number | null;
@@ -123,6 +127,15 @@ interface PlayerWeek {
   receptions: number | null;
   targets: number | null;
   airYards: number | null;
+  fieldGoalsMade: number | null;
+  kickingPoints: number | null;
+  tackles: number | null;
+  sacks: number | null;
+  defensiveInterceptions: number | null;
+  punts: number | null;
+  puntYards: number | null;
+  puntAverage: number | null;
+  longestPunt: number | null;
   passingEpa: number | null;
   rushingEpa: number | null;
   receivingEpa: number | null;
@@ -182,7 +195,8 @@ const statBaseline = (market: string, weeks: PlayerWeek[]) => {
       case 'Receptions':
         return week.receptions;
       default:
-        return null;
+        const specialty = NFL_SPECIALTY_MARKET_BY_PROP.get(market);
+        return specialty ? week[specialty.statField] : null;
     }
   });
   return average(values);
@@ -347,7 +361,8 @@ function buildPlayerWeeks(
   statsRows: ParquetRecord[],
   snapRows: ParquetRecord[],
   nextGenRows: ParquetRecord[],
-  asOfWeeks: Map<string, number | null>
+  asOfWeeks: Map<string, number | null>,
+  puntRows: ParquetRecord[] = []
 ) {
   const snaps = new Map<
     string,
@@ -372,6 +387,24 @@ function buildPlayerWeeks(
     snaps.set(key, player);
   }
   const nextGen = new Map<string, Map<number, { cpoe: number | null; routeEfficiency: number | null }>>();
+  const punts = new Map<string, Map<number, {
+    punts: number;
+    yards: number;
+    longest: number;
+  }>>();
+  for (const row of puntRows) {
+    const playerId = textValue(row.punter_player_id);
+    const week = integerValue(row.week);
+    const distance = numberValue(row.kick_distance);
+    if (!playerId || week === null || distance === null) continue;
+    const playerWeeks = punts.get(playerId) ?? new Map();
+    const current = playerWeeks.get(week) ?? { punts: 0, yards: 0, longest: 0 };
+    current.punts += 1;
+    current.yards += distance;
+    current.longest = Math.max(current.longest, distance);
+    playerWeeks.set(week, current);
+    punts.set(playerId, playerWeeks);
+  }
   for (const row of nextGenRows) {
     const playerId = textValue(
       row.player_gsis_id ?? row.player_id ?? row.gsis_id
@@ -421,6 +454,7 @@ function buildPlayerWeeks(
       week,
       passingYards: numberValue(row.passing_yards),
       passingTds: numberValue(row.passing_tds),
+      passingInterceptions: numberValue(row.passing_interceptions),
       passingAttempts: numberValue(row.passing_attempts ?? row.attempts),
       completions: numberValue(row.completions ?? row.passing_completions),
       rushingYards: numberValue(row.rushing_yards),
@@ -429,6 +463,28 @@ function buildPlayerWeeks(
       receptions: numberValue(row.receptions),
       targets: numberValue(row.targets),
       airYards: numberValue(row.receiving_air_yards ?? row.air_yards),
+      fieldGoalsMade: numberValue(row.fg_made),
+      kickingPoints: (() => {
+        const fieldGoals = numberValue(row.fg_made) ?? 0;
+        const patMade = numberValue(row.pat_made);
+        return patMade === null && numberValue(row.fg_made) === null
+          ? null
+          : fieldGoals * 3 + (patMade ?? 0);
+      })(),
+      tackles: (() => {
+        const solo = numberValue(row.def_tackles_solo);
+        const assists = numberValue(row.def_tackle_assists);
+        return solo === null && assists === null ? null : (solo ?? 0) + (assists ?? 0);
+      })(),
+      sacks: numberValue(row.def_sacks),
+      defensiveInterceptions: numberValue(row.def_interceptions),
+      punts: playerId ? punts.get(playerId)?.get(week)?.punts ?? null : null,
+      puntYards: playerId ? punts.get(playerId)?.get(week)?.yards ?? null : null,
+      puntAverage: (() => {
+        const punt = playerId ? punts.get(playerId)?.get(week) : null;
+        return punt && punt.punts > 0 ? punt.yards / punt.punts : null;
+      })(),
+      longestPunt: playerId ? punts.get(playerId)?.get(week)?.longest ?? null : null,
       passingEpa: numberValue(row.passing_epa),
       rushingEpa: numberValue(row.rushing_epa),
       receivingEpa: numberValue(row.receiving_epa),
@@ -613,9 +669,11 @@ export async function ingestNfl32(
     'player_id', 'gsis_id', 'pfr_player_id', 'pfr_id', 'player_display_name',
     'player_name', 'recent_team', 'team', 'opponent_team', 'opponent', 'week', 'game_id',
     'season', 'passing_yards', 'passing_tds', 'passing_attempts', 'attempts',
+    'passing_interceptions', 'fg_made', 'fg_att', 'pat_made', 'pat_att',
     'completions', 'passing_completions', 'rushing_yards', 'carries',
     'rushing_attempts', 'receiving_yards', 'receptions', 'targets', 'air_yards',
     'receiving_air_yards', 'passing_epa', 'rushing_epa', 'receiving_epa',
+    'def_tackles_solo', 'def_tackle_assists', 'def_sacks', 'def_interceptions',
   ];
   const snapColumns = [
     'player_id', 'gsis_id', 'player', 'player_name', 'team', 'recent_team',
@@ -647,6 +705,14 @@ export async function ingestNfl32(
       return [];
     }
   };
+  const puntRows = await loadRows('nflverse_stats_player', () =>
+    readRemoteParquet(
+      PBP_URL(season),
+      ['season', 'week', 'punt_attempt', 'punter_player_id', 'kick_distance'],
+      season,
+      fetchImpl,
+    ).then((rows) => rows.filter((row) => numberValue(row.punt_attempt) === 1))
+  );
   statsRows = await loadRows('nflverse_stats_player', () =>
     readRemoteParquet(
       PLAYER_STATS_URL(season),
@@ -708,7 +774,13 @@ export async function ingestNfl32(
 
   const asOfWeeks = new Map<string, number | null>();
   for (const [key, context] of contexts) asOfWeeks.set(key, context.week);
-  const playerWeeks = buildPlayerWeeks(statsRows, snapRows, nextGenRows, asOfWeeks);
+  const playerWeeks = buildPlayerWeeks(
+    statsRows,
+    snapRows,
+    nextGenRows,
+    asOfWeeks,
+    puntRows,
+  );
   const weatherCache = new Map<string, Nfl32Weather>();
   let propsUpdated = 0;
   let playersMatched = 0;

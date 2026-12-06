@@ -335,7 +335,11 @@ export async function syncNfl32(
       if (enhancedWeather) {
         const multiplier = prop.prop_type.includes('Rushing')
           ? enhancedWeather.rushingMultiplier
-          : enhancedWeather.passingMultiplier;
+          : prop.prop_type.includes('Field Goals')
+            || prop.prop_type.includes('Kicking Points')
+            || prop.prop_type.includes('Punt')
+            ? enhancedWeather.kickingMultiplier
+            : enhancedWeather.passingMultiplier;
         weather = {
           ...payload.weather,
           windMph: enhancedWeather.windMph,
@@ -411,14 +415,25 @@ export async function syncNfl32(
       nflverse_snap_counts: sourceDetail(
         'nflverse_snap_counts',
         playerSourceHealth.nflverse_snap_counts,
+        /Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt/.test(prop.prop_type)
+          ? 'Kicker props do not use offensive/defensive team snap-share data.'
+          : undefined,
       ),
       nflverse_ngs: sourceDetail(
         'nflverse_ngs',
         playerSourceHealth.nflverse_ngs,
+        /Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt|Tackles|Sacks|Defensive Interceptions/
+          .test(prop.prop_type)
+          ? 'Next-Gen passing/rushing/receiving metrics do not apply to this player prop.'
+          : undefined,
       ),
       nflverse_team_stats: sourceDetail(
         'nflverse_team_stats',
         playerSourceHealth.nflverse_team_stats,
+        /Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt|Tackles|Sacks|Defensive Interceptions/
+          .test(prop.prop_type)
+          ? 'Opponent offensive EPA/pace is not an applicable team-stat driver for this prop.'
+          : undefined,
       ),
       nflverse_schedules: sourceDetail(
         'nflverse_schedules',
@@ -435,7 +450,9 @@ export async function syncNfl32(
       open_meteo: sourceDetail(
         'open_meteo',
         playerSourceHealth.open_meteo,
-        enhancedWeather?.isDome || weather.isDome
+        /Tackles|Sacks|Defensive Interceptions/.test(prop.prop_type)
+          ? 'Weather is not used as a statistical driver for defensive player-count props.'
+          : enhancedWeather?.isDome || weather.isDome
           ? 'Indoor/closed-roof game: weather is not applicable; neutral multipliers were used.'
           : undefined,
       ),

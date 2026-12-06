@@ -336,16 +336,41 @@ export async function ensureAppPropsTable() {
       COALESCE(existing_prop.team, split_part(under_prop.matchup, ' at ', 1) || ' / ' || split_part(under_prop.matchup, ' at ', 2)),
       'NCAA',
       COALESCE(existing_prop.position, CASE
-        WHEN under_prop.market = 'player_pass_yds' OR under_prop.market = 'player_pass_tds' THEN 'QB'
+        WHEN under_prop.market LIKE 'player_pass_%' THEN 'QB'
         WHEN under_prop.market = 'player_rush_yds' THEN 'RB'
+        WHEN under_prop.market IN ('player_field_goals', 'player_kicking_points') THEN 'K'
+        WHEN under_prop.market IN (
+          'player_punts',
+          'player_punt_yards',
+          'player_punt_average',
+          'player_longest_punt'
+        ) THEN 'P'
+        WHEN under_prop.market IN (
+          'player_tackles_assists',
+          'player_sacks',
+          'player_interceptions'
+        ) THEN 'DEF'
         ELSE 'WR'
       END),
       CASE under_prop.market
         WHEN 'player_pass_yds' THEN 'Passing Yds'
         WHEN 'player_pass_tds' THEN 'Passing TDs'
+        WHEN 'player_pass_attempts' THEN 'Pass Attempts'
+        WHEN 'player_pass_completions' THEN 'Pass Completions'
+        WHEN 'player_pass_interceptions' THEN 'Pass Interceptions'
         WHEN 'player_rush_yds' THEN 'Rushing Yds'
         WHEN 'player_receptions' THEN 'Receptions'
         WHEN 'player_reception_yds' THEN 'Receiving Yds'
+        WHEN 'player_reception_targets' THEN 'Receiving Targets'
+        WHEN 'player_field_goals' THEN 'Field Goals Made'
+        WHEN 'player_kicking_points' THEN 'Kicking Points'
+        WHEN 'player_punts' THEN 'Punts'
+        WHEN 'player_punt_yards' THEN 'Punt Yards'
+        WHEN 'player_punt_average' THEN 'Punt Average'
+        WHEN 'player_longest_punt' THEN 'Longest Punt'
+        WHEN 'player_tackles_assists' THEN 'Tackles + Assists'
+        WHEN 'player_sacks' THEN 'Sacks'
+        WHEN 'player_interceptions' THEN 'Defensive Interceptions'
         ELSE under_prop.market
       END,
       under_prop.line,
@@ -365,9 +390,22 @@ export async function ensureAppPropsTable() {
         AND candidate."propType" = CASE under_prop.market
           WHEN 'player_pass_yds' THEN 'Passing Yds'
           WHEN 'player_pass_tds' THEN 'Passing TDs'
+          WHEN 'player_pass_attempts' THEN 'Pass Attempts'
+          WHEN 'player_pass_completions' THEN 'Pass Completions'
+          WHEN 'player_pass_interceptions' THEN 'Pass Interceptions'
           WHEN 'player_rush_yds' THEN 'Rushing Yds'
           WHEN 'player_receptions' THEN 'Receptions'
           WHEN 'player_reception_yds' THEN 'Receiving Yds'
+          WHEN 'player_reception_targets' THEN 'Receiving Targets'
+          WHEN 'player_field_goals' THEN 'Field Goals Made'
+          WHEN 'player_kicking_points' THEN 'Kicking Points'
+          WHEN 'player_punts' THEN 'Punts'
+          WHEN 'player_punt_yards' THEN 'Punt Yards'
+          WHEN 'player_punt_average' THEN 'Punt Average'
+          WHEN 'player_longest_punt' THEN 'Longest Punt'
+          WHEN 'player_tackles_assists' THEN 'Tackles + Assists'
+          WHEN 'player_sacks' THEN 'Sacks'
+          WHEN 'player_interceptions' THEN 'Defensive Interceptions'
           ELSE under_prop.market
         END
       ORDER BY candidate.id DESC

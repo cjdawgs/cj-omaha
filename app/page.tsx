@@ -548,12 +548,33 @@ const normalizeLegacyNflScore = (
 ): { score: number; completeness: number; alignment: number } | null => {
   const projection = prop.nflModel32?.projection;
   if (!projection || Array.isArray(projection.drivers)) return null;
-  const loadedCount = prop.nflModel32?.dataSources?.sourcesLoaded.length ?? 0;
-  const attempted = prop.nflModel32?.dataSources?.sourcesAttempted ?? 9;
   const sampleSize = prop.nflModel32?.rolling.sampleSize ?? 0;
   const loaded = new Set(prop.nflModel32?.dataSources?.sourcesLoaded ?? []);
+  const isKicking = /Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt/.test(
+    prop.nflModel32?.projection ? prop.propType : ''
+  );
+  const isDefense = /Tackles|Sacks|Defensive Interceptions/.test(prop.propType);
+  const applicable = new Set([
+    'nflverse_stats_player',
+    'nflverse_schedules',
+    'nflverse_identity_bridge',
+    'nflverse_injuries_espn',
+    'odds_api_espn_scoreboard',
+  ]);
+  if (!isKicking) applicable.add('nflverse_snap_counts');
+  if (!isKicking && !isDefense) {
+    applicable.add('nflverse_ngs');
+    applicable.add('nflverse_team_stats');
+  }
+  if (!isDefense && !prop.nflModel32?.weather.isDome) {
+    applicable.add('open_meteo');
+  }
+  const applicableCount = applicable.size;
+  const applicableLoaded = [...loaded].filter((source) =>
+    applicable.has(source)
+  ).length;
   const completeness = Math.max(0, Math.min(40,
-    (loadedCount / Math.max(1, attempted)) * 25
+    (applicableLoaded / Math.max(1, applicableCount)) * 25
     + Math.min(1, sampleSize / 4) * 15
     - (loaded.has('nflverse_injuries_espn') ? 0 : 8)
   ));
@@ -2678,6 +2699,11 @@ export default function Home() {
                   title: 'Rank and Model 3.2',
                   body: 'Rows are sorted by the weighted Model 3.2 evidence/readiness score. Hover rank for each input value, weight, point contribution, missing fields, CFBD evidence, opponent, venue, and rest. It is not a guaranteed hit probability.',
                   source: 'Engineered Feature',
+                },
+                {
+                  title: 'Prop-specific source weighting',
+                  body: 'Every player prop is scored over only the sources that can measure it. NFL excludes inapplicable NGS, team-EPA, snap, or weather feeds for kicking/defensive props; NCAAF normalizes the weighted score over applicable available components. Missing applicable evidence reduces readiness, but a source that never publishes a market cannot penalize or inflate the rank.',
+                  source: 'NFL + NCAAF Model 3.2',
                 },
                 {
                   title: 'Direction / Win Condition',

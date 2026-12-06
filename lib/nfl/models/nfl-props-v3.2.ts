@@ -32,6 +32,24 @@ const clamp = (value: number, minimum: number, maximum: number) =>
 const tier = (score: number): BaseProjection['confidenceTier'] =>
   score >= 75 ? 'HIGH' : score >= 50 ? 'MEDIUM' : 'LOW';
 
+const applicableSourcesFor = (propType: string, isDome: boolean) => {
+  const relevant = [
+    'nflverse_stats_player',
+    'nflverse_schedules',
+    'nflverse_identity_bridge',
+    'nflverse_injuries_espn',
+    'odds_api_espn_scoreboard',
+  ] as Array<NflDataSources['sourcesLoaded'][number]>;
+  const isKicking = /Field Goals|Kicking Points|Punts|Punt Yards|Punt Average|Longest Punt/.test(propType);
+  const isDefense = /Tackles|Sacks|Defensive Interceptions/.test(propType);
+  if (!isKicking) relevant.push('nflverse_snap_counts');
+  if (!isKicking && !isDefense) {
+    relevant.push('nflverse_ngs', 'nflverse_team_stats');
+  }
+  if (!isDefense && !isDome) relevant.push('open_meteo');
+  return new Set(relevant);
+};
+
 const normalCdf = (value: number) => {
   const sign = value < 0 ? -1 : 1;
   const absolute = Math.abs(value) / Math.sqrt(2);
@@ -82,14 +100,19 @@ export function calculateNfl32EnhancedProjection(
   const base = calculateBaseProjection(baseInput);
   const directionSign = input.direction === 'over' ? 1 : -1;
   const sourceSet = new Set(input.dataSources.sourcesLoaded);
+  const applicableSources = applicableSourcesFor(input.propType, input.weather.isDome);
+  const applicableLoaded = [...sourceSet].filter((source) =>
+    applicableSources.has(source)
+  ).length;
   const sampleFactor = clamp(input.rolling.sampleSize / 3, 0, 1);
   const completenessBeforePenalties =
-    (sourceSet.size / input.dataSources.sourcesAttempted) * 25
+    (applicableLoaded / Math.max(1, applicableSources.size)) * 25
     + sampleFactor * 15;
   const keyFeedPenalty =
-    (sourceSet.has('nflverse_snap_counts') ? 0 : 8)
+    (sourceSet.has('nflverse_snap_counts')
+      || !applicableSources.has('nflverse_snap_counts') ? 0 : 8)
     + (sourceSet.has('nflverse_injuries_espn') ? 0 : 8)
-    + (!input.weather.isDome && !sourceSet.has('open_meteo') ? 10 : 0);
+    + (applicableSources.has('open_meteo') && !sourceSet.has('open_meteo') ? 10 : 0);
   const dataCompletenessScore = clamp(
     completenessBeforePenalties - keyFeedPenalty,
     0,
@@ -97,8 +120,8 @@ export function calculateNfl32EnhancedProjection(
   );
   const projectionScale = Math.max(1, Math.abs(base.projectedValue));
   const missingSourceRatio =
-    (input.dataSources.sourcesAttempted - sourceSet.size)
-    / input.dataSources.sourcesAttempted;
+    Math.max(0, applicableSources.size - applicableLoaded)
+    / Math.max(1, applicableSources.size);
   const injuryUncertainty = input.injury?.status === 'Questionable'
     || input.injury?.status === 'Limited'
     || input.injury?.status === 'DNP'

@@ -159,3 +159,35 @@ test('wrong-direction projections do not receive perfect edge confidence', () =>
   assert.ok(under.confidenceScore <= 95);
   assert.ok(over.confidenceScore < 100);
 });
+
+test('prop-inapplicable feeds do not lower kicking confidence', () => {
+  const result = calculateNfl32EnhancedProjection({
+    ...base,
+    propType: 'Field Goals Made',
+    sportsbookLine: 2.5,
+    rolling: {
+      ...base.rolling,
+      baseline: 2,
+      targetsPerGame: null,
+      carriesPerGame: null,
+      airYardsPerGame: null,
+    },
+    dataSources: {
+      ...base.dataSources,
+      sourcesLoaded: [
+        'nflverse_stats_player',
+        'nflverse_schedules',
+        'nflverse_identity_bridge',
+        'nflverse_injuries_espn',
+        'open_meteo',
+        'odds_api_espn_scoreboard',
+      ],
+      sourcesMissing: [
+        'nflverse_snap_counts',
+        'nflverse_ngs',
+        'nflverse_team_stats',
+      ],
+    },
+  });
+  assert.equal(result.dataCompletenessScore, 40);
+});

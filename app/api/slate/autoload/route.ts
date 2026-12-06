@@ -4,6 +4,7 @@ import { sql } from '@/lib/db';
 import { ensureAppPropsTable } from '@/lib/app-props';
 import { getDateInTimeZone } from '@/lib/slates';
 import { getOddsRefreshMode } from '@/lib/odds-refresh-mode';
+import { NFL_SPECIALTY_MARKETS } from '@/lib/nfl/markets';
 
 interface OddsOutcome {
   name: string;
@@ -46,6 +47,12 @@ const marketDetails: Record<string, { propType: string; position: string }> = {
   player_rush_yds: { propType: 'Rushing Yds', position: 'RB' },
   player_reception_yds: { propType: 'Receiving Yds', position: 'WR' },
   player_receptions: { propType: 'Receptions', position: 'WR' },
+  ...Object.fromEntries(
+    NFL_SPECIALTY_MARKETS.map((market) => [
+      market.key,
+      { propType: market.propType, position: market.position },
+    ])
+  ),
 };
 
 const getSportKeys = (league: string) => {

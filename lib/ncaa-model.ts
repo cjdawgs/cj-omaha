@@ -120,25 +120,18 @@ export function calculateNcaaModel3_2(input: NcaaModelInput): NcaaModelResult {
     }
   }
 
-  const maximumWeight = NCAA_MODEL_3_2_WEIGHTS.recent3
-    + NCAA_MODEL_3_2_WEIGHTS.recent5
-    + NCAA_MODEL_3_2_WEIGHTS.recent10
-    + NCAA_MODEL_3_2_WEIGHTS.season
-    + NCAA_MODEL_3_2_WEIGHTS.positionMarketHistory
-    + NCAA_MODEL_3_2_WEIGHTS.weatherVenue
-    + NCAA_MODEL_3_2_WEIGHTS.opponentDefense
-    + NCAA_MODEL_3_2_WEIGHTS.roleHealthWorkload
-    + NCAA_MODEL_3_2_WEIGHTS.opportunityEfficiency
-    + NCAA_MODEL_3_2_WEIGHTS.gameScriptPace
-    + NCAA_MODEL_3_2_WEIGHTS.marketLineValue
-    + NCAA_MODEL_3_2_WEIGHTS.restTravelSituational;
-  const modelScore = clampScore(weightedScore / maximumWeight);
+  const maximumWeight = components.reduce((sum, [, value, weight]) =>
+    typeof value === 'number' ? sum + weight : sum
+  , 0);
+  const modelScore = maximumWeight > 0
+    ? clampScore(weightedScore / maximumWeight)
+    : 0;
   const componentDetails = components.map(([key, value, weight]) => ({
     key,
     value: typeof value === 'number' ? value : null,
-    weight,
+    weight: typeof value === 'number' ? weight : 0,
     points: typeof value === 'number'
-      ? Math.round((value * weight / maximumWeight) * 10) / 10
+      ? Math.round((value * weight / Math.max(1, maximumWeight)) * 10) / 10
       : 0,
     status: typeof value === 'number' ? 'evaluated' as const : 'missing' as const,
   }));
@@ -189,7 +182,33 @@ export function calculateNcaaPropEdge(prop: NcaaPropModelInput) {
   const matchup = prop.matchupScore == null ? undefined : Number(prop.matchupScore);
   const market = prop.marketScore == null ? undefined : Number(prop.marketScore);
   const line = Number(prop.sportsbookLine);
-  const statProfile = prop.propType.includes('Passing')
+  const statProfile = prop.propType === 'Pass Interceptions'
+    ? { category: 'passing', target: 'INT', volume: 'ATT', efficiency: 'YPA' }
+    : prop.propType === 'Pass Attempts'
+      ? { category: 'passing', target: 'ATT', volume: 'ATT', efficiency: 'YPA' }
+      : prop.propType === 'Pass Completions'
+        ? { category: 'passing', target: 'COMPLETIONS', volume: 'ATT', efficiency: 'PCT' }
+        : prop.propType === 'Receiving Targets'
+          ? { category: 'receiving', target: 'TGT', volume: 'REC', efficiency: 'YPR' }
+          : prop.propType === 'Punts'
+            ? { category: 'punting', target: 'PUNTS', volume: 'PUNTS', efficiency: 'AVG' }
+            : prop.propType === 'Punt Yards'
+              ? { category: 'punting', target: 'YDS', volume: 'PUNTS', efficiency: 'AVG' }
+              : prop.propType === 'Punt Average'
+                ? { category: 'punting', target: 'AVG', volume: 'PUNTS', efficiency: 'YDS' }
+                : prop.propType === 'Longest Punt'
+                  ? { category: 'punting', target: 'LONG', volume: 'PUNTS', efficiency: 'AVG' }
+                  : prop.propType === 'Field Goals Made'
+          ? { category: 'kicking', target: 'FGM', volume: 'FGA', efficiency: 'PCT' }
+          : prop.propType === 'Kicking Points'
+            ? { category: 'kicking', target: 'PTS', volume: 'FGA', efficiency: 'PCT' }
+            : prop.propType === 'Tackles + Assists'
+              ? { category: 'defensive', target: 'TOT', volume: 'SOLO', efficiency: 'TFL' }
+              : prop.propType === 'Sacks'
+                ? { category: 'defensive', target: 'SACKS', volume: 'TOT', efficiency: 'TFL' }
+                : prop.propType === 'Defensive Interceptions'
+                  ? { category: 'defensive', target: 'INT', volume: 'PD', efficiency: 'TOT' }
+                  : prop.propType.includes('Passing')
     ? { category: 'passing', target: prop.propType.includes('TD') ? 'TD' : 'YDS', volume: 'ATT', efficiency: prop.propType.includes('TD') ? 'PCT' : 'YPA' }
     : prop.propType.includes('Receiving') || prop.propType.includes('Receptions')
       ? { category: 'receiving', target: prop.propType.includes('Receptions') ? 'REC' : 'YDS', volume: 'REC', efficiency: 'YPR' }

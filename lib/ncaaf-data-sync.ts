@@ -8,10 +8,23 @@ const ODDS_EVENTS_URL =
 const ODDS_MARKETS = [
   'player_pass_yds',
   'player_pass_tds',
+  'player_pass_attempts',
+  'player_pass_completions',
   'player_rush_yds',
   'player_receptions',
   'player_reception_yds',
   'player_anytime_td',
+  'player_pass_interceptions',
+  'player_reception_targets',
+  'player_field_goals',
+  'player_kicking_points',
+  'player_punts',
+  'player_punt_yards',
+  'player_punt_average',
+  'player_longest_punt',
+  'player_tackles_assists',
+  'player_sacks',
+  'player_interceptions',
 ].join(',');
 const CFBD_BASE_URL = 'https://api.collegefootballdata.com';
 const ESPN_INJURIES_URL =

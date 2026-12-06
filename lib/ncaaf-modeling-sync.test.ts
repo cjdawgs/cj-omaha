@@ -12,6 +12,31 @@ import {
   DATA_DICTIONARY_BY_COLUMN,
   dataDictionaryCsv,
 } from './data-dictionary';
+import { calculateNcaaModel3_2 } from './ncaa-model';
+
+test('model score is normalized over applicable player-prop inputs', () => {
+  const oneSource = calculateNcaaModel3_2({
+    season: 80,
+    exactLineVerified: true,
+    injuryStatusVerified: false,
+    weatherVerified: false,
+    matchupVerified: false,
+    roleVerified: false,
+  });
+  const equivalentSignals = calculateNcaaModel3_2({
+    season: 80,
+    marketLineValue: 80,
+    exactLineVerified: true,
+    injuryStatusVerified: false,
+    weatherVerified: false,
+    matchupVerified: false,
+    roleVerified: false,
+  });
+  assert.equal(oneSource.modelScore, 80);
+  assert.equal(equivalentSignals.modelScore, 80);
+  assert.ok(oneSource.componentDetails.filter((item) => item.status === 'missing')
+    .every((item) => item.weight === 0 && item.points === 0));
+});
 
 test('calculates implied totals and high-wind flag', () => {
   assert.deepEqual(calcImpliedTotals(-3.5, 54.5), {

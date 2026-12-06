@@ -277,6 +277,13 @@ export async function GET(request: Request) {
           AND game_stat.category = CASE
             WHEN prop."propType" LIKE 'Passing%' THEN 'passing'
             WHEN prop."propType" LIKE 'Pass %' THEN 'passing'
+            WHEN prop."propType" IN ('Field Goals Made', 'Kicking Points') THEN 'kicking'
+            WHEN prop."propType" IN ('Punts', 'Punt Yards', 'Punt Average', 'Longest Punt') THEN 'punting'
+            WHEN prop."propType" IN (
+              'Tackles + Assists',
+              'Sacks',
+              'Defensive Interceptions'
+            ) THEN 'defensive'
             WHEN prop."propType" LIKE 'Rushing%' THEN 'rushing'
             WHEN prop."propType" LIKE 'Receiving%' THEN 'receiving'
             WHEN prop."propType" = 'Receptions' THEN 'receiving'
@@ -287,9 +294,20 @@ export async function GET(request: Request) {
             WHEN prop."propType" = 'Passing TDs' THEN 'TD'
             WHEN prop."propType" = 'Pass Attempts' THEN 'ATT'
             WHEN prop."propType" = 'Pass Completions' THEN 'CMP'
+            WHEN prop."propType" = 'Pass Interceptions' THEN 'INT'
             WHEN prop."propType" = 'Rushing Yds' THEN 'YDS'
             WHEN prop."propType" = 'Receiving Yds' THEN 'YDS'
             WHEN prop."propType" = 'Receptions' THEN 'REC'
+            WHEN prop."propType" = 'Receiving Targets' THEN 'TGT'
+            WHEN prop."propType" = 'Field Goals Made' THEN 'FGM'
+            WHEN prop."propType" = 'Kicking Points' THEN 'PTS'
+            WHEN prop."propType" = 'Punts' THEN 'PUNTS'
+            WHEN prop."propType" = 'Punt Yards' THEN 'YDS'
+            WHEN prop."propType" = 'Punt Average' THEN 'AVG'
+            WHEN prop."propType" = 'Longest Punt' THEN 'LONG'
+            WHEN prop."propType" = 'Tackles + Assists' THEN 'TOT'
+            WHEN prop."propType" = 'Sacks' THEN 'SACKS'
+            WHEN prop."propType" = 'Defensive Interceptions' THEN 'INT'
             ELSE ''
           END
         ORDER BY game_stat.game_date DESC
