@@ -252,7 +252,7 @@ export async function GET(request: Request) {
         actual.stat_value AS "actualStatValue",
         actual.category AS "actualStatCategory",
         actual.stat_type AS "actualStatType",
-        context.game_context AS "gameContext",
+        COALESCE(context.game_context, retained_matchup.game_context) AS "gameContext",
         context.opponent_analytics AS "opponentAnalytics",
         context.team_analytics AS "teamAnalytics"
       FROM normalized_props prop
@@ -362,6 +362,41 @@ export async function GET(request: Request) {
         ORDER BY ABS(EXTRACT(EPOCH FROM (game.start_date - prop."gameTime")))
         LIMIT 1
       ) context ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT jsonb_build_object(
+          'opponent', CASE
+            WHEN lower(split_part(player_prop.matchup, ' at ', 1))
+              LIKE '%' || lower(prop.team) || '%'
+              THEN split_part(player_prop.matchup, ' at ', 2)
+            ELSE split_part(player_prop.matchup, ' at ', 1)
+          END,
+          'team', CASE
+            WHEN lower(split_part(player_prop.matchup, ' at ', 1))
+              LIKE '%' || lower(prop.team) || '%'
+              THEN split_part(player_prop.matchup, ' at ', 1)
+            WHEN lower(split_part(player_prop.matchup, ' at ', 2))
+              LIKE '%' || lower(prop.team) || '%'
+              THEN split_part(player_prop.matchup, ' at ', 2)
+            ELSE prop.team
+          END,
+          'homeTeam', split_part(player_prop.matchup, ' at ', 2),
+          'awayTeam', split_part(player_prop.matchup, ' at ', 1),
+          'isHome', lower(split_part(player_prop.matchup, ' at ', 2))
+            LIKE '%' || lower(prop.team) || '%',
+          'venue', NULL,
+          'indoor', NULL,
+          'neutralSite', NULL,
+          'conferenceGame', NULL,
+          'restDays', NULL
+        ) AS game_context
+        FROM ncaaf_player_props player_prop
+        WHERE player_prop.player_key = prop.normalized_player_key
+          AND (player_prop.commence_time AT TIME ZONE 'America/New_York')::date =
+            (prop."gameTime" AT TIME ZONE 'America/New_York')::date
+          AND player_prop.matchup LIKE '% at %'
+        ORDER BY player_prop.fetched_at DESC
+        LIMIT 1
+      ) retained_matchup ON TRUE
       ORDER BY prop.id DESC
     `;
     return NextResponse.json(props);
