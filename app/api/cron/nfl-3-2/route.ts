@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { syncNfl32 } from '@/lib/nfl/ingest/sync-nfl-3-2';
 import { getDateInTimeZone } from '@/lib/slates';
+import { resolveNflSeason } from '@/lib/nfl/data-window';
 
 export const maxDuration = 300;
 
@@ -32,7 +33,7 @@ export async function GET(request: Request) {
     }
     const result = await syncNfl32({
       slateDate: date,
-      season: Number(date.slice(0, 4)),
+      season: resolveNflSeason(date),
     });
     return NextResponse.json({ slate, modeling: result });
   } catch (error) {

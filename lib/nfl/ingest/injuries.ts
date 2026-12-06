@@ -1,5 +1,6 @@
 import { readNflParquet } from './parquet';
 import {
+  nflInteger,
   nflText,
   normalizeNflValue,
   type NflInjury,
@@ -32,6 +33,7 @@ export async function loadNflverseInjuries(
     fetchImpl,
   );
   const latest = new Map<string, NflInjury>();
+  const latestWeek = new Map<string, number>();
   for (const row of rows) {
     const gsis = nflText(row.gsis_id);
     const name = nflText(row.full_name);
@@ -50,7 +52,12 @@ export async function loadNflverseInjuries(
       note: nflText(row.report_primary_injury)
         ?? nflText(row.practice_primary_injury),
     };
-    latest.set(gsis ?? `${normalizeNflValue(team)}:${normalizeNflValue(name)}`, injury);
+    const key = gsis ?? `${normalizeNflValue(team)}:${normalizeNflValue(name)}`;
+    const week = nflInteger(row.week) ?? 0;
+    if (!latest.has(key) || week >= (latestWeek.get(key) ?? 0)) {
+      latest.set(key, injury);
+      latestWeek.set(key, week);
+    }
   }
   return latest;
 }
@@ -60,11 +67,12 @@ export async function loadEspnNflInjuries(
   fetchImpl: typeof fetch = fetch,
 ) {
   const injuries = new Map<string, NflInjury>();
-  await Promise.all(teamIds.map(async (team) => {
+  const failures: string[] = [];
+  const results = await Promise.allSettled(teamIds.map(async (team) => {
     const response = await fetchImpl(
       `https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/${encodeURIComponent(team.id)}/injuries`
     );
-    if (!response.ok) return;
+    if (!response.ok) throw new Error(`${team.abbreviation} injuries failed with ${response.status}`);
     const payload = await response.json() as {
       injuries?: Array<{
         status?: string;
@@ -95,6 +103,15 @@ export async function loadEspnNflInjuries(
         injury
       );
     }
+    return team.id;
   }));
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      failures.push(result.reason instanceof Error ? result.reason.message : String(result.reason));
+    }
+  }
+  if (results.length > 0 && results.every((result) => result.status === 'rejected')) {
+    throw new Error(failures.join('; '));
+  }
   return injuries;
 }

@@ -35,6 +35,7 @@ const base: Nfl32EnhancedInput = {
   },
   advancedUsage: {
     targetShare: 0.28,
+    carryShare: null,
     airYardsShare: 0.35,
     wopr: 0.72,
     redZoneTouches: 6,
@@ -68,6 +69,24 @@ const base: Nfl32EnhancedInput = {
   },
   injury: null,
   injuryVacuumBoostPct: 0,
+  dataSources: {
+    sourcesAttempted: 9,
+    sourcesLoaded: [
+      'nflverse_stats_player',
+      'nflverse_snap_counts',
+      'nflverse_ngs',
+      'nflverse_team_stats',
+      'nflverse_schedules',
+      'nflverse_identity_bridge',
+      'nflverse_injuries_espn',
+      'open_meteo',
+      'odds_api_espn_scoreboard',
+    ],
+    sourcesMissing: [],
+    seasonUsed: 2026,
+    syncedAt: '2026-01-01T00:00:00.000Z',
+  },
+  marketProbability: 0.51,
 };
 
 test('injury vacuum raises healthy teammate projection and explains the driver', () => {
@@ -97,4 +116,31 @@ test('out and doubtful player injuries reduce projected availability', () => {
   });
   assert.ok(out.projectedValue < healthy.projectedValue * 0.5);
   assert.ok(out.drivers.some((driver) => driver.startsWith('Injury: Out')));
+});
+
+test('missing key feeds lower dynamic confidence', () => {
+  const complete = calculateNfl32EnhancedProjection(base);
+  const incomplete = calculateNfl32EnhancedProjection({
+    ...base,
+    dataSources: {
+      ...base.dataSources,
+      sourcesLoaded: [
+        'nflverse_stats_player',
+        'nflverse_ngs',
+        'nflverse_team_stats',
+        'nflverse_schedules',
+        'nflverse_identity_bridge',
+        'odds_api_espn_scoreboard',
+      ],
+      sourcesMissing: [
+        'nflverse_snap_counts',
+        'nflverse_injuries_espn',
+        'open_meteo',
+      ],
+    },
+  });
+  assert.ok(incomplete.confidenceScore < complete.confidenceScore);
+  assert.ok(incomplete.dataCompletenessScore < complete.dataCompletenessScore);
+  assert.ok(incomplete.stdDev > complete.stdDev);
+  assert.ok(['HIGH', 'MEDIUM', 'LOW'].includes(incomplete.confidenceTier));
 });

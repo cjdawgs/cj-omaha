@@ -8,18 +8,40 @@ import type {
   NflGameContext,
   NflInjury,
 } from '@/lib/nfl/types';
+import type { NflDataSources } from '@/lib/nfl/source-health';
 
 export interface Nfl32EnhancedInput extends Nfl32ProjectionInput {
   advancedUsage: NflAdvancedUsage | null;
   gameContext: NflGameContext | null;
   injury: NflInjury | null;
   injuryVacuumBoostPct: number;
+  dataSources: NflDataSources;
+  marketProbability: number | null;
 }
 
 export interface Nfl32EnhancedProjection extends BaseProjection {
   injuryVacuumBoostPct: number;
   drivers: string[];
+  dataCompletenessScore: number;
+  signalAlignmentScore: number;
 }
+
+const clamp = (value: number, minimum: number, maximum: number) =>
+  Math.max(minimum, Math.min(maximum, value));
+
+const tier = (score: number): BaseProjection['confidenceTier'] =>
+  score >= 75 ? 'HIGH' : score >= 50 ? 'MEDIUM' : 'LOW';
+
+const normalCdf = (value: number) => {
+  const sign = value < 0 ? -1 : 1;
+  const absolute = Math.abs(value) / Math.sqrt(2);
+  const t = 1 / (1 + 0.3275911 * absolute);
+  const erf = sign * (1 - (
+    (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t
+      + 0.254829592) * t
+  ) * Math.exp(-absolute * absolute));
+  return 0.5 * (1 + erf);
+};
 
 export function calculateNfl32EnhancedProjection(
   input: Nfl32EnhancedInput,
@@ -58,6 +80,76 @@ export function calculateNfl32EnhancedProjection(
     },
   };
   const base = calculateBaseProjection(baseInput);
+  const directionSign = input.direction === 'over' ? 1 : -1;
+  const sourceSet = new Set(input.dataSources.sourcesLoaded);
+  const sampleFactor = clamp(input.rolling.sampleSize / 3, 0, 1);
+  const completenessBeforePenalties =
+    (sourceSet.size / input.dataSources.sourcesAttempted) * 25
+    + sampleFactor * 15;
+  const keyFeedPenalty =
+    (sourceSet.has('nflverse_snap_counts') ? 0 : 8)
+    + (sourceSet.has('nflverse_injuries_espn') ? 0 : 8)
+    + (!input.weather.isDome && !sourceSet.has('open_meteo') ? 10 : 0);
+  const dataCompletenessScore = clamp(
+    completenessBeforePenalties - keyFeedPenalty,
+    0,
+    40,
+  );
+  const projectionScale = Math.max(1, Math.abs(base.projectedValue));
+  const missingSourceRatio =
+    (input.dataSources.sourcesAttempted - sourceSet.size)
+    / input.dataSources.sourcesAttempted;
+  const injuryUncertainty = input.injury?.status === 'Questionable'
+    || input.injury?.status === 'Limited'
+    || input.injury?.status === 'DNP'
+    ? 1.08
+    : 1;
+  const stdDev = base.stdDev
+    * (1 + missingSourceRatio * 0.3)
+    * injuryUncertainty;
+  const zScore = (input.sportsbookLine - base.projectedValue) / stdDev;
+  const winProbability = clamp(
+    (input.direction === 'over' ? 1 - normalCdf(zScore) : normalCdf(zScore)) * 100,
+    1,
+    99,
+  );
+  const edgeScore = clamp(Math.abs(base.edgePct) * 1.5, 0, 25);
+  const varianceScore = clamp(
+    20 - (stdDev / projectionScale) * 15,
+    0,
+    20,
+  );
+  const signals = [
+    (usageBoost * volumeShare * separationBoost) - 1,
+    (input.gameContext?.dropbackEpaAllowed ?? input.defense.dropbackEpaAllowed) == null
+      ? 0
+      : ((input.propType.includes('Rushing')
+        ? input.gameContext?.rushEpaAllowed ?? input.defense.rushEpaAllowed
+        : input.gameContext?.dropbackEpaAllowed ?? input.defense.dropbackEpaAllowed
+      ) ?? 0),
+    impliedTotalBoost - 1,
+  ];
+  const agreement = signals.reduce((sum, signal) => {
+    if (Math.abs(signal) < 0.005) return sum + 0.5;
+    return sum + (Math.sign(signal) === directionSign ? 1 : 0);
+  }, 0) / signals.length;
+  const marketAdjustment = input.marketProbability == null
+    ? 0
+    : clamp(
+      (input.marketProbability - 0.5) * 10,
+      -3,
+      3,
+    );
+  const alignmentScore = clamp(
+    edgeScore + varianceScore + agreement * 15 + marketAdjustment,
+    0,
+    60,
+  );
+  const confidenceScore = Math.round(clamp(
+    dataCompletenessScore + alignmentScore,
+    0,
+    100,
+  ));
   const drivers = [
     `${Math.round((usageBoost - 1) * 100)}% usage-share adjustment`,
     input.gameContext?.opponent
@@ -77,9 +169,24 @@ export function calculateNfl32EnhancedProjection(
       ? 'Implied total unavailable'
       : `${input.gameContext.impliedTotal.toFixed(1)} implied team total`,
   ];
+  const americanOdds = Number(input.odds);
+  const winProfit = Number.isFinite(americanOdds) && americanOdds !== 0
+    ? americanOdds > 0
+      ? americanOdds / 100
+      : 100 / Math.abs(americanOdds)
+    : 100 / 110;
+  const expectedValue = (winProbability / 100) * winProfit
+    - (1 - winProbability / 100);
   return {
     ...base,
+    stdDev: Math.round(stdDev * 10) / 10,
+    winProbability: Math.round(winProbability * 10) / 10,
+    expectedValue: Math.round(expectedValue * 100) / 100,
+    confidenceTier: tier(confidenceScore),
+    confidenceScore,
     injuryVacuumBoostPct: input.injuryVacuumBoostPct,
+    dataCompletenessScore: Math.round(dataCompletenessScore),
+    signalAlignmentScore: Math.round(alignmentScore),
     drivers,
   };
 }

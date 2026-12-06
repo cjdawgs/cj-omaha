@@ -12,7 +12,7 @@ export async function loadNflIdentityBridge(
   season: number,
   fetchImpl: typeof fetch = fetch,
 ) {
-  const [players, rosters, depths] = await Promise.all([
+  const [playersResult, rostersResult, depthsResult] = await Promise.allSettled([
     readNflParquet(
       `${BASE}/players/players.parquet`,
       ['gsis_id', 'display_name', 'espn_id', 'pfr_id', 'position', 'latest_team'],
@@ -32,6 +32,15 @@ export async function loadNflIdentityBridge(
       fetchImpl,
     ),
   ]);
+  const errors = [playersResult, rostersResult, depthsResult]
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map((result) => result.reason instanceof Error ? result.reason.message : String(result.reason));
+  const players = playersResult.status === 'fulfilled' ? playersResult.value : [];
+  const rosters = rostersResult.status === 'fulfilled' ? rostersResult.value : [];
+  const depths = depthsResult.status === 'fulfilled' ? depthsResult.value : [];
+  if (players.length === 0 && rosters.length === 0) {
+    throw new Error(`NFL identity feeds unavailable${errors.length ? `: ${errors.join('; ')}` : ''}`);
+  }
   const byGsis = new Map<string, NflEntity>();
   const byNameTeam = new Map<string, NflEntity>();
   const currentDepth = new Map<string, number>();
@@ -77,5 +86,10 @@ export async function loadNflIdentityBridge(
       entity
     );
   }
-  return { byGsis, byNameTeam };
+  return {
+    byGsis,
+    byNameTeam,
+    rows: players.length + rosters.length + depths.length,
+    warnings: errors,
+  };
 }

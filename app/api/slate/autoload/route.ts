@@ -80,6 +80,54 @@ const median = (values: number[]) => {
     : sorted[middle];
 };
 
+const vigFreeProbability = (price: number, oppositePrice: number | undefined) => {
+  const implied = (value: number) => value > 0
+    ? 100 / (value + 100)
+    : Math.abs(value) / (Math.abs(value) + 100);
+  const probability = implied(price);
+  if (oppositePrice === undefined) return probability;
+  const opposite = implied(oppositePrice);
+  return probability / (probability + opposite);
+};
+
+const nflGameMarket = (event: OddsEvent) => {
+  const homeSpreads: number[] = [];
+  const totals: number[] = [];
+  const homePrices: number[] = [];
+  const awayPrices: number[] = [];
+  for (const bookmaker of event.bookmakers ?? []) {
+    for (const market of bookmaker.markets) {
+      if (market.key === 'spreads') {
+        homeSpreads.push(...market.outcomes
+          .filter((outcome) => outcome.name === event.home_team)
+          .map((outcome) => outcome.point)
+          .filter(Number.isFinite));
+      } else if (market.key === 'totals') {
+        totals.push(...market.outcomes
+          .filter((outcome) => outcome.name.toLowerCase() === 'over')
+          .map((outcome) => outcome.point)
+          .filter(Number.isFinite));
+      } else if (market.key === 'h2h') {
+        homePrices.push(...market.outcomes
+          .filter((outcome) => outcome.name === event.home_team)
+          .map((outcome) => outcome.price));
+        awayPrices.push(...market.outcomes
+          .filter((outcome) => outcome.name === event.away_team)
+          .map((outcome) => outcome.price));
+      }
+    }
+  }
+  const homeMoneyline = median(homePrices);
+  const awayMoneyline = median(awayPrices);
+  return {
+    homeSpread: homeSpreads.length ? median(homeSpreads) : null,
+    total: totals.length ? median(totals) : null,
+    homeWinProbability: homePrices.length && awayPrices.length
+      ? vigFreeProbability(homeMoneyline, awayMoneyline)
+      : null,
+  };
+};
+
 interface EspnCompetitor {
   team: {
     id: string;
@@ -200,7 +248,7 @@ export async function GET(request: Request) {
       });
     }
 
-    const markets = Object.keys(marketDetails).join(',');
+    const playerMarkets = Object.keys(marketDetails).join(',');
     const importedProps: Array<{
       externalId: string;
       player: string;
@@ -219,6 +267,9 @@ export async function GET(request: Request) {
       direction: 'over' | 'under';
       homeTeam: string;
       awayTeam: string;
+      marketProbability?: number | null;
+      liveSpread?: number | null;
+      liveTotal?: number | null;
     }> = [];
     let creditsSpent = 0;
     let creditsUsed: number | null = null;
@@ -226,6 +277,9 @@ export async function GET(request: Request) {
     let lastRequestCredits = 0;
 
     for (const sport of getSportKeys(league)) {
+      const markets = sport.league === 'NFL'
+        ? `${playerMarkets},h2h,spreads,totals`
+        : playerMarkets;
       const eventsResponse = await fetch(
         `https://api.the-odds-api.com/v4/sports/${sport.key}/events?apiKey=${encodeURIComponent(apiKey)}&dateFormat=iso`,
         { next: { revalidate: 60 } }
@@ -260,6 +314,9 @@ export async function GET(request: Request) {
         lastRequestCredits = oddsCredits.lastRequest;
 
         const eventOdds = await oddsResponse.json() as OddsEvent;
+        const liveMarket = sport.league === 'NFL'
+          ? nflGameMarket(eventOdds)
+          : { homeSpread: null, total: null, homeWinProbability: null };
         const bookmakers = [...(eventOdds.bookmakers ?? [])].sort((left, right) =>
           Number(right.key === 'fanduel') - Number(left.key === 'fanduel')
         );
@@ -269,6 +326,7 @@ export async function GET(request: Request) {
           bookmaker: OddsBookmaker;
           bookmakerKeys: Set<string>;
           points: number[];
+          oppositeOdds?: number;
         }>();
 
         for (const bookmaker of bookmakers) {
@@ -288,6 +346,12 @@ export async function GET(request: Request) {
                   bookmaker,
                   bookmakerKeys: new Set([bookmaker.key]),
                   points: [outcome.point],
+                  oppositeOdds: market.outcomes.find((candidate) =>
+                    candidate.description === outcome.description
+                    && candidate.point === outcome.point
+                    && candidate.name.toLowerCase() !== direction
+                    && ['over', 'under'].includes(candidate.name.toLowerCase())
+                  )?.price,
                 });
               } else {
                 current.bookmakerKeys.add(bookmaker.key);
@@ -299,7 +363,7 @@ export async function GET(request: Request) {
 
         for (const [
           marketPlayerKey,
-          { details, outcome, bookmaker, bookmakerKeys, points },
+          { details, outcome, bookmaker, bookmakerKeys, points, oppositeOdds },
         ] of playerMarkets) {
           const player = outcome.description as string;
           const rosterPlayer = rosterDetails.get(normalizePlayerName(player));
@@ -321,6 +385,9 @@ export async function GET(request: Request) {
             direction: marketPlayerKey.endsWith(':under') ? 'under' : 'over',
             homeTeam: event.home_team,
             awayTeam: event.away_team,
+            marketProbability: vigFreeProbability(outcome.price, oppositeOdds),
+            liveSpread: liveMarket.homeSpread,
+            liveTotal: liveMarket.total,
           });
         }
       }
@@ -382,6 +449,11 @@ export async function GET(request: Request) {
           ${JSON.stringify({
             homeTeam: prop.homeTeam,
             awayTeam: prop.awayTeam,
+            ...(prop.league === 'NFL' ? {
+              marketProbability: prop.marketProbability,
+              liveSpread: prop.liveSpread,
+              liveTotal: prop.liveTotal,
+            } : {}),
           })}::jsonb
           , ${prop.league === 'NFL' ? 'nfl' : 'ncaaf'}
           , ${date}::date

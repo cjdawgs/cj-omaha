@@ -71,27 +71,7 @@ export async function ensureAppPropsTable() {
     CREATE INDEX IF NOT EXISTS app_props_sport_type_game_date_idx
     ON app_props (sport_type, game_date)
   `;
-  await sql`
-    CREATE INDEX IF NOT EXISTS idx_app_props_sport_active
-    ON app_props (sport_type, game_date)
-  `;
-  await sql`DROP INDEX IF EXISTS app_props_sport_type_game_date_idx`;
-  await sql`
-    DO $$
-    BEGIN
-      IF to_regclass('public.players') IS NOT NULL THEN
-        ALTER TABLE players ADD COLUMN IF NOT EXISTS gsis_id VARCHAR(20);
-        ALTER TABLE players ADD COLUMN IF NOT EXISTS pfr_id VARCHAR(20);
-        ALTER TABLE players ADD COLUMN IF NOT EXISTS model_payload JSONB DEFAULT '{}'::jsonb NOT NULL;
-      END IF;
-      IF to_regclass('public.player_props') IS NOT NULL THEN
-        ALTER TABLE player_props ADD COLUMN IF NOT EXISTS gsis_id VARCHAR(20);
-        ALTER TABLE player_props ADD COLUMN IF NOT EXISTS pfr_id VARCHAR(20);
-        ALTER TABLE player_props ADD COLUMN IF NOT EXISTS model_payload JSONB DEFAULT '{}'::jsonb NOT NULL;
-      END IF;
-    END
-    $$
-  `;
+  await sql`DROP INDEX IF EXISTS idx_app_props_sport_active`;
   await sql`
     CREATE TABLE IF NOT EXISTS app_feed_syncs (
       id SERIAL PRIMARY KEY,

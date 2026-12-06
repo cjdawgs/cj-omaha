@@ -59,11 +59,9 @@ export interface Nfl32ProjectionInput {
 }
 
 export type Nfl32ConfidenceTier =
-  | 'Elite'
-  | 'High Confidence'
-  | 'Strong'
-  | 'Watchlist'
-  | 'Pass';
+  | 'HIGH'
+  | 'MEDIUM'
+  | 'LOW';
 
 export interface Nfl32Projection {
   projectedValue: number;
@@ -89,11 +87,9 @@ const averageEpaAdjustment = (value: number | null) =>
   value == null ? 1 : clamp(1 + value * 0.22, 0.88, 1.12);
 
 const confidenceTier = (score: number): Nfl32ConfidenceTier => {
-  if (score >= 78) return 'Elite';
-  if (score >= 70) return 'High Confidence';
-  if (score >= 62) return 'Strong';
-  if (score >= 54) return 'Watchlist';
-  return 'Pass';
+  if (score >= 75) return 'HIGH';
+  if (score >= 50) return 'MEDIUM';
+  return 'LOW';
 };
 
 const normalCdf = (value: number) => {

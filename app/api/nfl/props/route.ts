@@ -18,7 +18,12 @@ export async function GET(request: Request) {
     const props = await sql`
       SELECT
         prop.*,
-        prop.model_payload -> 'nfl32' AS "nflModel32"
+        prop.model_payload -> 'nfl32' AS "nflModel32",
+        prop.model_payload -> 'nfl32' -> 'dataSources' AS "dataSources",
+        (prop.model_payload -> 'nfl32' -> 'projection' ->> 'confidenceScore')::numeric
+          AS "confidenceScore",
+        prop.model_payload -> 'nfl32' -> 'projection' ->> 'confidenceTier'
+          AS "confidenceTier"
       FROM app_props prop
       WHERE prop.sport_type = 'nfl'
         AND (

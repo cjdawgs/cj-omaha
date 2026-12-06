@@ -15,6 +15,11 @@ import {
   type Nfl32RollingStats,
   type Nfl32Weather,
 } from '@/lib/models/nfl-props-v3.2';
+import {
+  buildNflDataSources,
+  type NflDataSources,
+  type NflSourceHealth,
+} from '@/lib/nfl/source-health';
 
 const NFLVERSE_BASE =
   'https://github.com/nflverse/nflverse-data/releases/download';
@@ -50,6 +55,12 @@ export interface Nfl32Payload {
   };
   weather: Nfl32Weather;
   projection: Nfl32Projection;
+  dataSources: NflDataSources;
+  liveMarket?: {
+    spreadLine: number | null;
+    totalLine: number | null;
+    vigFreeProbability: number | null;
+  };
 }
 
 export interface Nfl32IngestOptions {
@@ -75,6 +86,7 @@ export interface Nfl32IngestSummary {
   weather_requests: number;
   dome_games: number;
   warnings: string[];
+  sourceHealth: NflSourceHealth[];
 }
 
 type ParquetRecord = Record<string, unknown>;
@@ -586,6 +598,7 @@ export async function ingestNfl32(
       weather_requests: 0,
       dome_games: 0,
       warnings: [`No NFL props exist for ${options.slateDate}.`],
+      sourceHealth: [],
     };
   }
 
@@ -617,49 +630,80 @@ export async function ingestNfl32(
   let statsRows: ParquetRecord[] = [];
   let snapRows: ParquetRecord[] = [];
   let nextGenRows: ParquetRecord[] = [];
-  try {
-    statsRows = await readRemoteParquet(
+  const sourceHealth: NflSourceHealth[] = [];
+  const loadRows = async (
+    source: NflSourceHealth['source'],
+    loader: () => Promise<ParquetRecord[]>,
+  ) => {
+    try {
+      const rows = await loader();
+      sourceHealth.push({ source, loaded: rows.length > 0, rows: rows.length });
+      if (rows.length === 0) warnings.push(`${source} returned no rows for ${season}.`);
+      return rows;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sourceHealth.push({ source, loaded: false, rows: 0 });
+      warnings.push(`${source} unavailable: ${message}`);
+      return [];
+    }
+  };
+  statsRows = await loadRows('nflverse_stats_player', () =>
+    readRemoteParquet(
       PLAYER_STATS_URL(season),
       statColumns,
       season,
       fetchImpl,
-    );
-    snapRows = await readRemoteParquet(
+    )
+  );
+  snapRows = await loadRows('nflverse_snap_counts', () =>
+    readRemoteParquet(
       SNAP_COUNTS_URL(season),
       snapColumns,
       season,
       fetchImpl,
-    ).catch(() => []);
-    for (const url of NEXTGEN_STATS_URLS) {
-      const rows = await readRemoteParquet(
+    )
+  );
+  const ngsRows = await Promise.all(NEXTGEN_STATS_URLS.map((url) =>
+    loadRows('nflverse_ngs', () =>
+      readRemoteParquet(
         url,
         nextGenColumns,
         season,
         fetchImpl,
-      ).catch(() => []);
-      nextGenRows.push(...rows);
-    }
-    const schedules = await readRemoteParquet(
+      )
+    )
+  ));
+  nextGenRows = ngsRows.flat();
+  const ngsHealth = sourceHealth.filter((item) => item.source === 'nflverse_ngs');
+  sourceHealth.splice(
+    sourceHealth.findIndex((item) => item.source === 'nflverse_ngs'),
+    ngsHealth.length,
+    {
+      source: 'nflverse_ngs',
+      loaded: ngsHealth.some((item) => item.loaded),
+      rows: ngsHealth.reduce((total, item) => total + item.rows, 0),
+    },
+  );
+  const schedules = await loadRows('nflverse_schedules', () =>
+    readRemoteParquet(
       SCHEDULES_URL,
       ['game_id', 'gameday', 'season'],
       season,
       fetchImpl,
-    );
-    const gamesInWindow = new Set(schedules
+    )
+  );
+  const gamesInWindow = new Set(schedules
       .filter((game) => {
         const gameDate = textValue(game.gameday);
         return gameDate !== null && gameDate >= window.start && gameDate <= window.end;
       })
       .map((game) => textValue(game.game_id))
       .filter((gameId): gameId is string => gameId !== null));
+  if (gamesInWindow.size > 0) {
     statsRows = statsRows.filter((row) => {
       const gameId = textValue(row.game_id);
       return gameId === null || gamesInWindow.has(gameId);
     });
-  } catch (error) {
-    throw new Error(
-      `nflverse ingestion failed: ${error instanceof Error ? error.message : String(error)}`
-    );
   }
 
   const asOfWeeks = new Map<string, number | null>();
@@ -781,6 +825,24 @@ export async function ingestNfl32(
       },
       weather,
       projection,
+      dataSources: buildNflDataSources(season, {
+        nflverse_stats_player: weeks.length > 0,
+        nflverse_snap_counts: recentWeeks.some((week) => week.snapShare !== null),
+        nflverse_ngs: recentWeeks.some((week) =>
+          week.cpoe !== null || week.nextGenRouteEfficiency !== null
+        ),
+        nflverse_team_stats: false,
+        nflverse_schedules: contexts.size > 0,
+        nflverse_identity_bridge: false,
+        nflverse_injuries_espn: false,
+        open_meteo: weather.isDome || weather.windMph !== null,
+        odds_api_espn_scoreboard: prop.external_id !== null,
+      }),
+      liveMarket: {
+        spreadLine: numberValue(prop.model_payload.liveSpread),
+        totalLine: numberValue(prop.model_payload.liveTotal),
+        vigFreeProbability: numberValue(prop.model_payload.marketProbability),
+      },
     };
     await sql`
       UPDATE app_props
@@ -811,5 +873,6 @@ export async function ingestNfl32(
     weather_requests: weatherRequests,
     dome_games: domeGames,
     warnings: [...new Set(warnings)],
+    sourceHealth,
   };
 }

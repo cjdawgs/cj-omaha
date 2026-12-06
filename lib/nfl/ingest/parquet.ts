@@ -19,6 +19,9 @@ export async function readNflParquet(
     parquetSchema(metadata).children.map((child) => String(child.element.name))
   );
   const selected = columns.filter((column) => available.has(column));
+  if (selected.length === 0) {
+    throw new Error(`None of the requested columns are present in ${url}`);
+  }
   const rows: ParquetRecord[] = [];
   await parquetRead({
     file,

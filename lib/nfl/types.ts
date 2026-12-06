@@ -44,6 +44,7 @@ export interface NflGameContext {
 
 export interface NflAdvancedUsage {
   targetShare: number | null;
+  carryShare: number | null;
   airYardsShare: number | null;
   wopr: number | null;
   redZoneTouches: number | null;

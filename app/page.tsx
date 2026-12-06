@@ -83,7 +83,15 @@ interface PropRecord {
   pfr_id?: string | null;
   nflModel32?: {
     version: string;
+    season: number;
     generatedAt: string;
+    dataSources?: {
+      sourcesAttempted: number;
+      sourcesLoaded: string[];
+      sourcesMissing: string[];
+      seasonUsed: number;
+      syncedAt: string;
+    };
     gsisId: string | null;
     pfrId: string | null;
     rolling: {
@@ -140,6 +148,8 @@ interface PropRecord {
         weight: number;
         contribution: number;
       }>;
+      dataCompletenessScore?: number;
+      signalAlignmentScore?: number;
     };
   } | null;
 }
@@ -1907,6 +1917,31 @@ export default function Home() {
                                       ? 'coverage unavailable'
                                       : `${Math.round(prop.nflModel32.defense.manCoverageRate * 100)}% man`}
                                   </span>
+                                  <details className="rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-[9px] text-slate-300">
+                                    <summary className="cursor-pointer font-semibold text-sky-200">
+                                      Data Sources Active ({prop.nflModel32.dataSources?.sourcesLoaded.length ?? 0}/
+                                      {prop.nflModel32.dataSources?.sourcesAttempted ?? 9})
+                                    </summary>
+                                    <div className="mt-1 space-y-0.5">
+                                      {(prop.nflModel32.dataSources?.sourcesLoaded ?? []).map((source) => (
+                                        <div key={source} className="text-emerald-300">
+                                          ✓ {source}
+                                        </div>
+                                      ))}
+                                      {(prop.nflModel32.dataSources?.sourcesMissing ?? []).map((source) => (
+                                        <div key={source} className="text-slate-500">
+                                          Missing: {source}
+                                        </div>
+                                      ))}
+                                    </div>
+                                    <div className="mt-1 border-t border-slate-800 pt-1 text-slate-400">
+                                      Season {prop.nflModel32.dataSources?.seasonUsed ?? prop.nflModel32.season}
+                                      {' · completeness '}
+                                      {prop.nflModel32.projection.dataCompletenessScore ?? 'n/a'}/40
+                                      {' · alignment '}
+                                      {prop.nflModel32.projection.signalAlignmentScore ?? 'n/a'}/60
+                                    </div>
+                                  </details>
                                   {prop.nflModel32.projection.drivers?.length ? (
                                     <details className="text-[9px] text-slate-400">
                                       <summary className="cursor-help text-slate-300">Why NFL 3.2?</summary>

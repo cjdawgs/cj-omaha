@@ -20,7 +20,8 @@ export async function loadNflAdvancedUsage(
       [
         'season', 'week', 'player_id', 'player_display_name', 'recent_team',
         'target_share', 'air_yards_share', 'wopr', 'targets', 'carries',
-        'receptions', 'receiving_yards', 'receiving_air_yards',
+        'rushing_attempts', 'receptions', 'receiving_yards',
+        'receiving_air_yards',
       ],
       season,
       fetchImpl,
@@ -87,15 +88,26 @@ export async function loadNflAdvancedUsage(
   for (const row of receiving) {
     const id = nflText(row.player_gsis_id);
     const separation = nflNumber(row.avg_separation);
+    const week = nflInteger(row.week);
+    if (asOfWeek !== null && week !== null && week >= asOfWeek) continue;
     if (id && separation !== null) receivingSeparation.set(id, separation);
   }
   const grouped = new Map<string, Array<Record<string, unknown>>>();
+  const carriesByTeamWeek = new Map<string, number>();
   for (const row of stats) {
     const week = nflInteger(row.week);
     if (asOfWeek !== null && week !== null && week >= asOfWeek) continue;
     const id = nflText(row.player_id);
     const name = nflText(row.player_display_name);
     const team = nflText(row.recent_team);
+    if (team && week !== null) {
+      const teamWeek = `${normalizeNflValue(team)}:${week}`;
+      carriesByTeamWeek.set(
+        teamWeek,
+        (carriesByTeamWeek.get(teamWeek) ?? 0)
+          + (nflNumber(row.carries) ?? nflNumber(row.rushing_attempts) ?? 0),
+      );
+    }
     if (id) grouped.set(id, [...(grouped.get(id) ?? []), row]);
     if (name && team) {
       const key = `${normalizeNflValue(team)}:${normalizeNflValue(name)}`;
@@ -110,6 +122,15 @@ export async function loadNflAdvancedUsage(
     const ngs = playerId ? nextGen.get(playerId) : null;
     result.set(key, {
       targetShare: averageNfl(recent.map((row) => nflNumber(row.target_share))),
+      carryShare: averageNfl(recent.map((row) => {
+        const team = nflText(row.recent_team);
+        const week = nflInteger(row.week);
+        const carries = nflNumber(row.carries) ?? nflNumber(row.rushing_attempts);
+        const total = team !== null && week !== null
+          ? carriesByTeamWeek.get(`${normalizeNflValue(team)}:${week}`) ?? 0
+          : 0;
+        return carries !== null && total > 0 ? carries / total : null;
+      })),
       airYardsShare: averageNfl(recent.map((row) => nflNumber(row.air_yards_share))),
       wopr: averageNfl(recent.map((row) => nflNumber(row.wopr))),
       redZoneTouches: playerId ? redZoneTouches.get(playerId) ?? 0 : null,

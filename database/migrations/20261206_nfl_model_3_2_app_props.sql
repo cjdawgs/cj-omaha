@@ -39,8 +39,6 @@ $$;
 
 CREATE INDEX IF NOT EXISTS app_props_sport_type_game_date_idx
   ON app_props (sport_type, game_date);
-CREATE INDEX IF NOT EXISTS idx_app_props_sport_active
-  ON app_props (sport_type, game_date);
-DROP INDEX IF EXISTS app_props_sport_type_game_date_idx;
+DROP INDEX IF EXISTS idx_app_props_sport_active;
 
 COMMIT;

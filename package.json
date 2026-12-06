@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test $(find lib -name '*.test.ts' -print)"
+    "test": "tsx --test $(find lib -name '*.test.ts' -print)",
+    "verify:nfl-sources": "tsx scripts/verify-nfl-sources.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",

@@ -10,10 +10,16 @@ import { calculateNfl32EnhancedProjection } from '@/lib/nfl/models/nfl-props-v3.
 import { resolveNflSeason } from '@/lib/nfl/data-window';
 import {
   nflNumber,
-  nflText,
   normalizeNflValue,
   type NflInjury,
 } from '@/lib/nfl/types';
+import {
+  buildNflDataSources,
+  type NflDataSourceId,
+  type NflSourceHealth,
+  withNflSourceTimeout,
+} from '@/lib/nfl/source-health';
+import { calculateNflInjuryVacuum } from '@/lib/nfl/models/injury-vacuum';
 
 export interface SyncNfl32Options {
   slateDate: string;
@@ -39,6 +45,9 @@ export interface SyncNfl32Summary {
   weather_requests: number;
   dome_games: number;
   warnings: string[];
+  sourcesLoaded: NflDataSourceId[];
+  sourcesMissing: NflDataSourceId[];
+  sourceRows: Record<NflDataSourceId, number>;
 }
 
 type Nfl32IngestWindow = {
@@ -59,6 +68,8 @@ interface NflPropRow {
   direction: 'over' | 'under';
   game_time: string;
   payload: Nfl32Payload | null;
+  external_id: string | null;
+  source: string;
 }
 
 interface Scoreboard {
@@ -75,7 +86,7 @@ async function loadEspnTeams(date: string, fetchImpl: typeof fetch) {
   const response = await fetchImpl(
     `https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=${date.replaceAll('-', '')}&limit=100`
   );
-  if (!response.ok) return [];
+  if (!response.ok) throw new Error(`ESPN NFL scoreboard failed with ${response.status}`);
   const payload = await response.json() as Scoreboard;
   return (payload.events ?? [])
     .flatMap((event) => event.competitions?.[0]?.competitors ?? [])
@@ -86,12 +97,39 @@ async function loadEspnTeams(date: string, fetchImpl: typeof fetch) {
     });
 }
 
-const positionGroup = (position: string | null) => {
-  if (!position) return '';
-  if (position === 'QB') return 'QB';
-  if (['RB', 'FB'].includes(position)) return 'RB';
-  if (['WR', 'TE'].includes(position)) return 'PASS';
-  return position;
+const impliedAmericanProbability = (odds: string | null) => {
+  const american = Number(odds);
+  if (!Number.isFinite(american) || american === 0) return null;
+  return american > 0
+    ? 100 / (american + 100)
+    : Math.abs(american) / (Math.abs(american) + 100);
+};
+
+const vigFreeProbability = (odds: string | null, oppositeOdds: string | null) => {
+  const probability = impliedAmericanProbability(odds);
+  const opposite = impliedAmericanProbability(oppositeOdds);
+  if (probability === null) return null;
+  return opposite === null ? probability : probability / (probability + opposite);
+};
+
+const zeroSourceRows = (): Record<NflDataSourceId, number> => ({
+  nflverse_stats_player: 0,
+  nflverse_snap_counts: 0,
+  nflverse_ngs: 0,
+  nflverse_team_stats: 0,
+  nflverse_schedules: 0,
+  nflverse_identity_bridge: 0,
+  nflverse_injuries_espn: 0,
+  open_meteo: 0,
+  odds_api_espn_scoreboard: 0,
+});
+
+const mergeSourceHealth = (health: NflSourceHealth[]) => {
+  const sourceRows = zeroSourceRows();
+  for (const item of health) {
+    sourceRows[item.source] += item.rows;
+  }
+  return sourceRows;
 };
 
 export async function syncNfl32(
@@ -105,12 +143,14 @@ export async function syncNfl32(
   const season = options.season ?? resolveNflSeason(options.slateDate);
   const warnings: string[] = [];
   await ensureAppPropsTable();
-  const base = await ingestNfl32(options, fetchImpl);
+  const sourceFetch = withNflSourceTimeout(fetchImpl);
+  const base = await ingestNfl32(options, sourceFetch);
   warnings.push(...base.warnings);
 
   const rows = await sql`
     SELECT
       id, player, team, position,
+      external_id, source,
       "propType" AS prop_type,
       "sportsbookLine"::float8 AS line,
       odds, direction, "gameTime" AS game_time,
@@ -130,6 +170,10 @@ export async function syncNfl32(
     || filters.some((filter) => normalizeNflValue(prop.team).includes(filter))
   );
   if (props.length === 0) {
+    const sourceRows = mergeSourceHealth(base.sourceHealth);
+    const loaded = base.sourceHealth
+      .filter((item) => item.loaded)
+      .map((item) => item.source);
     return {
       slateDate: options.slateDate,
       active_season: base.active_season,
@@ -146,42 +190,77 @@ export async function syncNfl32(
       weather_requests: 0,
       dome_games: 0,
       warnings,
+      sourcesLoaded: [...new Set(loaded)],
+      sourcesMissing: Object.keys(sourceRows).filter(
+        (source) => !loaded.includes(source as NflDataSourceId)
+      ) as NflDataSourceId[],
+      sourceRows,
     };
   }
 
   const [identity, nflverseInjuries, contexts, espnTeams] = await Promise.all([
-    loadNflIdentityBridge(season, fetchImpl).catch((error) => {
+    loadNflIdentityBridge(season, sourceFetch).catch((error) => {
       warnings.push(`NFL identity bridge unavailable: ${String(error)}`);
-      return { byGsis: new Map(), byNameTeam: new Map() };
+      return {
+        byGsis: new Map(),
+        byNameTeam: new Map(),
+        rows: 0,
+        warnings: [],
+      };
     }),
-    loadNflverseInjuries(season, fetchImpl).catch((error) => {
+    loadNflverseInjuries(season, sourceFetch).catch((error) => {
       warnings.push(`nflverse injuries unavailable: ${String(error)}`);
       return new Map<string, NflInjury>();
     }),
-    loadNflGameContexts(season, options.slateDate, fetchImpl).catch((error) => {
+    loadNflGameContexts(season, options.slateDate, sourceFetch).catch((error) => {
       warnings.push(`NFL game context unavailable: ${String(error)}`);
       return new Map();
     }),
-    loadEspnTeams(options.slateDate, fetchImpl).catch((error) => {
+    loadEspnTeams(options.slateDate, sourceFetch).catch((error) => {
       warnings.push(`ESPN NFL teams unavailable: ${String(error)}`);
       return [];
     }),
   ]);
-  const espnInjuries = await loadEspnNflInjuries(espnTeams, fetchImpl).catch((error) => {
+  warnings.push(...identity.warnings.map((warning) =>
+    `NFL identity bridge partial: ${warning}`
+  ));
+  const espnInjuries = await loadEspnNflInjuries(espnTeams, sourceFetch).catch((error) => {
     warnings.push(`ESPN injuries unavailable: ${String(error)}`);
     return new Map<string, NflInjury>();
   });
   const firstWeek = [...contexts.values()].find((context) => context.week !== null)?.week ?? null;
-  const usage = await loadNflAdvancedUsage(season, firstWeek, fetchImpl).catch((error) => {
+  const usage = await loadNflAdvancedUsage(season, firstWeek, sourceFetch).catch((error) => {
     warnings.push(`Advanced NFL usage unavailable: ${String(error)}`);
     return new Map();
   });
+  const sourceRows = mergeSourceHealth(base.sourceHealth);
+  sourceRows.nflverse_identity_bridge = identity.rows;
+  sourceRows.nflverse_injuries_espn =
+    nflverseInjuries.size + espnInjuries.size;
+  sourceRows.odds_api_espn_scoreboard =
+    props.filter((prop) => prop.source === 'odds_api').length + espnTeams.length;
+  sourceRows.nflverse_team_stats = contexts.size;
+  sourceRows.nflverse_schedules = contexts.size;
+  const observedSources = new Set<NflDataSourceId>(
+    base.sourceHealth.filter((item) => item.loaded).map((item) => item.source)
+  );
   const weatherCache = new Map<string, Awaited<ReturnType<typeof loadNflKickoffWeather>>>();
   let enhanced = 0;
   let identityMatches = 0;
   let injuryMatches = 0;
   let contextMatches = 0;
   let weatherRequests = 0;
+  const counterpartOdds = new Map<string, string | null>();
+  for (const prop of props) {
+    const key = [
+      normalizeNflValue(prop.player),
+      normalizeNflValue(prop.team),
+      normalizeNflValue(prop.prop_type),
+      prop.line,
+      normalizeNflValue(prop.game_time),
+    ].join(':');
+    counterpartOdds.set(key + `:${prop.direction}`, prop.odds);
+  }
 
   for (const prop of props) {
     const payload = prop.payload;
@@ -193,6 +272,18 @@ export async function syncNfl32(
     const context = contexts.get(normalizedTeam)
       ?? (entity?.team ? contexts.get(normalizeNflValue(entity.team)) : undefined);
     if (context) contextMatches += 1;
+    const totalLine = payload.liveMarket?.totalLine ?? context?.totalLine ?? null;
+    const spreadLine = payload.liveMarket?.spreadLine ?? context?.spreadLine ?? null;
+    const effectiveContext = context ? {
+      ...context,
+      spreadLine,
+      totalLine,
+      impliedTotal: totalLine === null || spreadLine === null
+        ? context.impliedTotal
+        : context.isHome
+          ? (totalLine - spreadLine) / 2
+          : (totalLine + spreadLine) / 2,
+    } : null;
     const injury = (
       entity?.gsisId ? nflverseInjuries.get(entity.gsisId) : undefined
     ) ?? (
@@ -201,18 +292,15 @@ export async function syncNfl32(
       ?? espnInjuries.get(`${normalizedTeam}:${normalizeNflValue(prop.player)}`);
     if (injury) injuryMatches += 1;
 
-    const propGroup = positionGroup(entity?.position ?? prop.position);
-    const vacuumInjuries = [...nflverseInjuries.values(), ...espnInjuries.values()]
-      .filter((candidate) =>
-        normalizeNflValue(candidate.team) === normalizedTeam
-        && positionGroup(candidate.position) === propGroup
-        && normalizeNflValue(candidate.playerName) !== normalizeNflValue(prop.player)
-        && (candidate.status === 'Out' || candidate.status === 'Doubtful')
-      );
-    const injuryVacuumBoostPct = Math.min(
-      18,
-      vacuumInjuries.length > 0 ? vacuumInjuries.length * 6 : 0
-    );
+    const injuryVacuum = calculateNflInjuryVacuum({
+      injuries: [...nflverseInjuries.values(), ...espnInjuries.values()],
+      playerName: prop.player,
+      team: prop.team,
+      position: entity?.position ?? prop.position,
+      identity,
+      usage,
+    });
+    const injuryVacuumBoostPct = injuryVacuum.boostPct;
     const advancedUsage = usage.get(payload.gsisId ?? '')
       ?? usage.get(`${normalizedTeam}:${normalizeNflValue(prop.player)}`)
       ?? null;
@@ -226,7 +314,7 @@ export async function syncNfl32(
             context.homeTeam,
             prop.game_time,
             context.roof,
-            fetchImpl,
+            sourceFetch,
           ));
           weatherRequests += 1;
         } catch (error) {
@@ -234,6 +322,9 @@ export async function syncNfl32(
         }
       }
       enhancedWeather = weatherCache.get(weatherKey) ?? null;
+      if (enhancedWeather) {
+        sourceRows.open_meteo += 1;
+      }
       if (enhancedWeather) {
         const multiplier = prop.prop_type.includes('Rushing')
           ? enhancedWeather.rushingMultiplier
@@ -250,6 +341,36 @@ export async function syncNfl32(
         };
       }
     }
+    const marketKey = [
+      normalizeNflValue(prop.player),
+      normalizeNflValue(prop.team),
+      normalizeNflValue(prop.prop_type),
+      prop.line,
+      normalizeNflValue(prop.game_time),
+    ].join(':');
+    const oppositeOdds = counterpartOdds.get(
+      `${marketKey}:${prop.direction === 'over' ? 'under' : 'over'}`
+    ) ?? null;
+    const dataSources = buildNflDataSources(season, {
+      nflverse_stats_player: payload.rolling.sampleSize > 0,
+      nflverse_snap_counts: payload.rolling.snapShare !== null,
+      nflverse_ngs: advancedUsage !== null && (
+        advancedUsage.cpoe !== null
+        || advancedUsage.routeSeparation !== null
+        || advancedUsage.rushYardsOverExpected !== null
+      ) || payload.rolling.cpoe !== null
+        || payload.rolling.nextGenRouteEfficiency !== null,
+      nflverse_team_stats: context?.dropbackEpaAllowed !== null
+        && context?.dropbackEpaAllowed !== undefined
+        || context?.rushEpaAllowed !== null
+          && context?.rushEpaAllowed !== undefined,
+      nflverse_schedules: context !== undefined,
+      nflverse_identity_bridge: entity !== undefined,
+      nflverse_injuries_espn: nflverseInjuries.size > 0 || espnInjuries.size > 0,
+      open_meteo: enhancedWeather !== null && !enhancedWeather.isDome,
+      odds_api_espn_scoreboard: prop.source === 'odds_api' || espnTeams.length > 0,
+    });
+    dataSources.sourcesLoaded.forEach((source) => observedSources.add(source));
     const projection = calculateNfl32EnhancedProjection({
       propType: prop.prop_type,
       sportsbookLine: nflNumber(prop.line) ?? 0,
@@ -264,9 +385,12 @@ export async function syncNfl32(
       marketConfidence: 64,
       odds: prop.odds,
       advancedUsage,
-      gameContext: context ?? null,
+      gameContext: effectiveContext,
       injury: injury ?? null,
       injuryVacuumBoostPct,
+      dataSources,
+      marketProbability: payload.liveMarket?.vigFreeProbability
+        ?? vigFreeProbability(prop.odds, oppositeOdds),
     });
     const merged = {
       ...payload,
@@ -277,18 +401,15 @@ export async function syncNfl32(
       advancedUsage,
       injury: injury ?? null,
       injuryVacuum: {
-        boostPct: injuryVacuumBoostPct,
-        affectedTeammates: vacuumInjuries.map((item) => ({
-          playerName: item.playerName,
-          status: item.status,
-        })),
+        boostPct: injuryVacuum.boostPct,
+        affectedTeammates: injuryVacuum.affectedTeammates,
       },
       defense: {
         ...payload.defense,
         ...context,
         opponent: context?.opponent ?? payload.defense.opponent,
       },
-      gameContext: context ?? null,
+      gameContext: effectiveContext,
       weather: {
         ...weather,
         passingMultiplier: enhancedWeather?.passingMultiplier ?? weather.weatherMultiplier,
@@ -299,6 +420,7 @@ export async function syncNfl32(
         surfacePressureHpa: enhancedWeather?.surfacePressureHpa ?? null,
       },
       projection,
+      dataSources,
     };
     await sql`
       UPDATE app_props
@@ -331,5 +453,9 @@ export async function syncNfl32(
       return ['dome', 'closed', 'indoor'].includes((context?.roof ?? '').toLowerCase());
     }).length,
     warnings: [...new Set(warnings)],
+    sourcesLoaded: [...observedSources],
+    sourcesMissing: (Object.keys(sourceRows) as NflDataSourceId[])
+      .filter((source) => !observedSources.has(source)),
+    sourceRows,
   };
 }

@@ -15,17 +15,6 @@ export async function loadNflGameContexts(
   slateDate: string,
   fetchImpl: typeof fetch = fetch,
 ) {
-  let participationSeason = season;
-  for (let candidate = season; candidate >= season - 2; candidate -= 1) {
-    const response = await fetchImpl(
-      `${BASE}/pbp_participation/pbp_participation_${candidate}.parquet`,
-      { method: 'HEAD' },
-    );
-    if (response.ok) {
-      participationSeason = candidate;
-      break;
-    }
-  }
   const teamStats = await readNflParquet(
       `${BASE}/stats_team/stats_team_week_${season}.parquet`,
       [
@@ -45,7 +34,7 @@ export async function loadNflGameContexts(
       fetchImpl,
     );
   const participation = await readNflParquet(
-      `${BASE}/pbp_participation/pbp_participation_${participationSeason}.parquet`,
+      `${BASE}/pbp_participation/pbp_participation_${season}.parquet`,
       [
         'nflverse_game_id', 'play_id', 'defense_man_zone_type',
         'defense_coverage_type', 'was_pressure',
@@ -54,9 +43,9 @@ export async function loadNflGameContexts(
       fetchImpl,
     ).catch(() => []);
   const participationPbp = await readNflParquet(
-      `${BASE}/pbp/play_by_play_${participationSeason}.parquet`,
+      `${BASE}/pbp/play_by_play_${season}.parquet`,
       ['game_id', 'play_id', 'defteam'],
-      participationSeason,
+      season,
       fetchImpl,
     ).catch(() => []);
 
