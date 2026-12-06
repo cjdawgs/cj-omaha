@@ -15,8 +15,7 @@ export async function loadNflGameContexts(
   slateDate: string,
   fetchImpl: typeof fetch = fetch,
 ) {
-  const [teamStats, schedules, participation, participationPbp] = await Promise.all([
-    readNflParquet(
+  const teamStats = await readNflParquet(
       `${BASE}/stats_team/stats_team_week_${season}.parquet`,
       [
         'season', 'week', 'team', 'opponent_team', 'attempts', 'carries',
@@ -24,8 +23,8 @@ export async function loadNflGameContexts(
       ],
       season,
       fetchImpl,
-    ),
-    readNflParquet(
+    ).catch(() => []);
+  const schedules = await readNflParquet(
       `${BASE}/schedules/games.parquet`,
       [
         'game_id', 'season', 'week', 'gameday', 'away_team', 'home_team',
@@ -33,8 +32,8 @@ export async function loadNflGameContexts(
       ],
       season,
       fetchImpl,
-    ),
-    readNflParquet(
+    );
+  const participation = await readNflParquet(
       `${BASE}/pbp_participation/pbp_participation_${Math.max(2016, season - 1)}.parquet`,
       [
         'nflverse_game_id', 'play_id', 'defense_man_zone_type',
@@ -42,14 +41,13 @@ export async function loadNflGameContexts(
       ],
       undefined,
       fetchImpl,
-    ).catch(() => []),
-    readNflParquet(
+    ).catch(() => []);
+  const participationPbp = await readNflParquet(
       `${BASE}/pbp/play_by_play_${Math.max(2016, season - 1)}.parquet`,
       ['game_id', 'play_id', 'defteam'],
       Math.max(2016, season - 1),
       fetchImpl,
-    ).catch(() => []),
-  ]);
+    ).catch(() => []);
 
   const defenseByGame = new Map<string, string>();
   for (const play of participationPbp) {

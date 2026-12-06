@@ -196,6 +196,7 @@ interface ModelingSummary {
 
 interface Nfl32SyncSummary {
   slate_date: string;
+  effective_season?: number;
   props_considered: number;
   props_updated: number;
   players_matched: number;
@@ -512,6 +513,15 @@ export default function Home() {
   }, [leagueFilter, selectedDate]);
 
   useEffect(() => {
+    setNcaafSummary(null);
+    setModelingSummary(null);
+    setNfl32Summary(null);
+    setSlateStatus('');
+    setShowDataLegend(false);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+  }, [leagueFilter]);
+
+  useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchFeedCredits();
   }, []);
@@ -643,6 +653,7 @@ export default function Home() {
     } catch (error) {
       setNfl32Summary({
         slate_date: selectedDate,
+        effective_season: undefined,
         props_considered: 0,
         props_updated: 0,
         players_matched: 0,
@@ -1287,6 +1298,10 @@ export default function Home() {
                     NFL 3.2: {nfl32Summary.props_updated}/{nfl32Summary.props_considered} props updated ·
                     {' '}{nfl32Summary.players_matched} players matched · {nfl32Summary.weather_requests} weather
                     requests · {nfl32Summary.dome_games} dome props.
+                    {nfl32Summary.effective_season
+                      && nfl32Summary.effective_season !== Number(selectedDate.slice(0, 4))
+                      ? ` Using nflverse ${nfl32Summary.effective_season} baselines because ${selectedDate.slice(0, 4)} player stats are not published.`
+                      : ''}
                     {nfl32Summary.warnings.length ? ` Warnings: ${nfl32Summary.warnings.join(' ')}` : ''}
                   </span>
                 ) : null}

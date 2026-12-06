@@ -15,8 +15,7 @@ export async function loadNflAdvancedUsage(
   asOfWeek: number | null,
   fetchImpl: typeof fetch = fetch,
 ) {
-  const [stats, passing, receiving, rushing, pbp] = await Promise.all([
-    readNflParquet(
+  const stats = await readNflParquet(
       `${BASE}/player_stats/player_stats.parquet`,
       [
         'season', 'week', 'player_id', 'player_display_name', 'recent_team',
@@ -25,8 +24,8 @@ export async function loadNflAdvancedUsage(
       ],
       season,
       fetchImpl,
-    ),
-    readNflParquet(
+    );
+  const passing = await readNflParquet(
       `${BASE}/nextgen_stats/ngs_passing.parquet`,
       [
         'season', 'week', 'player_gsis_id', 'completion_percentage_above_expectation',
@@ -34,20 +33,20 @@ export async function loadNflAdvancedUsage(
       ],
       season,
       fetchImpl,
-    ),
-    readNflParquet(
+    );
+  const receiving = await readNflParquet(
       `${BASE}/nextgen_stats/ngs_receiving.parquet`,
       ['season', 'week', 'player_gsis_id', 'avg_separation'],
       season,
       fetchImpl,
-    ),
-    readNflParquet(
+    );
+  const rushing = await readNflParquet(
       `${BASE}/nextgen_stats/ngs_rushing.parquet`,
       ['season', 'week', 'player_gsis_id', 'rush_yards_over_expected_per_att'],
       season,
       fetchImpl,
-    ),
-    readNflParquet(
+    );
+  const pbp = await readNflParquet(
       `${BASE}/pbp/play_by_play_${season}.parquet`,
       [
         'season', 'week', 'yardline_100', 'play_type', 'receiver_player_id',
@@ -55,8 +54,7 @@ export async function loadNflAdvancedUsage(
       ],
       season,
       fetchImpl,
-    ).catch(() => []),
-  ]);
+    ).catch(() => []);
   const redZoneTouches = new Map<string, number>();
   for (const play of pbp) {
     const week = nflInteger(play.week);

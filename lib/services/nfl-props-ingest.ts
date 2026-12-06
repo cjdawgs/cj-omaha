@@ -51,6 +51,7 @@ export interface Nfl32IngestOptions {
 
 export interface Nfl32IngestSummary {
   slate_date: string;
+  effective_season: number;
   props_considered: number;
   props_updated: number;
   players_matched: number;
@@ -237,7 +238,7 @@ export function summarizeThreeHourWeather(
 async function readRemoteParquet(
   url: string,
   candidateColumns: readonly string[],
-  season: number,
+  season: number | undefined,
   fetchImpl: typeof fetch,
 ) {
   const file = await asyncBufferFromUrl({ url, fetch: fetchImpl });
@@ -245,7 +246,9 @@ async function readRemoteParquet(
   const schema = parquetSchema(metadata);
   const available = new Set(schema.children.map((child) => child.element.name));
   const columns = candidateColumns.filter((column) => available.has(column));
-  if (!columns.some((column) => column.includes('player') || column === 'recent_team')) {
+  const isSeasonProbe = candidateColumns.every((column) => column === 'season');
+  if (!isSeasonProbe
+    && !columns.some((column) => column.includes('player') || column === 'recent_team')) {
     throw new Error(`Required player identifier columns are missing from ${url}`);
   }
   const rows: ParquetRecord[] = [];
@@ -254,7 +257,9 @@ async function readRemoteParquet(
     metadata,
     columns,
     compressors,
-    filter: available.has('season') ? { season: { $eq: season } } : undefined,
+    filter: season !== undefined && available.has('season')
+      ? { season: { $eq: season } }
+      : undefined,
     filterStrict: false,
     rowFormat: 'object',
     onComplete: (records) => {
@@ -549,6 +554,7 @@ export async function ingestNfl32(
   if (props.length === 0) {
     return {
       slate_date: options.slateDate,
+      effective_season: season,
       props_considered: 0,
       props_updated: 0,
       players_matched: 0,
@@ -586,17 +592,52 @@ export async function ingestNfl32(
   let statsRows: ParquetRecord[] = [];
   let snapRows: ParquetRecord[] = [];
   let nextGenRows: ParquetRecord[] = [];
+  let effectiveSeason = season;
   try {
-    const [stats, snaps, ...nextGen] = await Promise.all([
-      readRemoteParquet(PLAYER_STATS_URL, statColumns, season, fetchImpl),
-      readRemoteParquet(SNAP_COUNTS_URL(season), snapColumns, season, fetchImpl),
-      ...NEXTGEN_STATS_URLS.map((url) =>
-        readRemoteParquet(url, nextGenColumns, season, fetchImpl)
-      ),
-    ]);
-    statsRows = stats;
-    snapRows = snaps;
-    nextGenRows = nextGen.flat();
+    let statsProbe = await readRemoteParquet(
+      PLAYER_STATS_URL,
+      ['season'],
+      season,
+      fetchImpl,
+    );
+    if (statsProbe.length === 0) {
+      for (let candidate = season - 1; candidate >= season - 3; candidate -= 1) {
+        const candidateRows = await readRemoteParquet(
+          PLAYER_STATS_URL,
+          ['season'],
+          candidate,
+          fetchImpl,
+        );
+        if (candidateRows.length > 0) {
+          effectiveSeason = candidate;
+          break;
+        }
+      }
+      if (effectiveSeason === season) {
+        throw new Error('nflverse player_stats has no usable season data');
+      }
+    }
+    statsRows = await readRemoteParquet(
+      PLAYER_STATS_URL,
+      statColumns,
+      effectiveSeason,
+      fetchImpl,
+    );
+    snapRows = await readRemoteParquet(
+      SNAP_COUNTS_URL(effectiveSeason),
+      snapColumns,
+      effectiveSeason,
+      fetchImpl,
+    ).catch(() => []);
+    for (const url of NEXTGEN_STATS_URLS) {
+      const rows = await readRemoteParquet(
+        url,
+        nextGenColumns,
+        effectiveSeason,
+        fetchImpl,
+      ).catch(() => []);
+      nextGenRows.push(...rows);
+    }
   } catch (error) {
     throw new Error(
       `nflverse ingestion failed: ${error instanceof Error ? error.message : String(error)}`
@@ -611,6 +652,7 @@ export async function ingestNfl32(
   let playersMatched = 0;
   let weatherRequests = 0;
   let domeGames = 0;
+  const unmatchedPlayers: string[] = [];
   for (const prop of props) {
     const teamKey = normalize(prop.team);
     const playerKey = normalize(prop.player);
@@ -620,7 +662,7 @@ export async function ingestNfl32(
     const recentWeeks = weeks.slice(0, 4);
     const baseline = statBaseline(prop.prop_type, recentWeeks);
     if (baseline === null) {
-      warnings.push(`No four-week nflverse baseline was found for ${prop.player}.`);
+      unmatchedPlayers.push(prop.player);
       continue;
     }
     playersMatched += 1;
@@ -732,9 +774,17 @@ export async function ingestNfl32(
     `;
     propsUpdated += 1;
   }
+  if (unmatchedPlayers.length > 0) {
+    const examples = [...new Set(unmatchedPlayers)].slice(0, 10).join(', ');
+    warnings.push(
+      `${unmatchedPlayers.length} prop rows had no ${effectiveSeason} nflverse baseline`
+      + ` (examples: ${examples}${new Set(unmatchedPlayers).size > 10 ? ', …' : ''}).`
+    );
+  }
 
   return {
     slate_date: options.slateDate,
+    effective_season: effectiveSeason,
     props_considered: props.length,
     props_updated: propsUpdated,
     players_matched: playersMatched,

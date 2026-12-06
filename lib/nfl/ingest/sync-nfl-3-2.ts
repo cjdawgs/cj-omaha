@@ -95,6 +95,7 @@ export async function syncNfl32(
   await ensureAppPropsTable();
   const base = await ingestNfl32(options, fetchImpl);
   warnings.push(...base.warnings);
+  const effectiveSeason = base.effective_season;
 
   const rows = await sql`
     SELECT
@@ -158,7 +159,7 @@ export async function syncNfl32(
     return new Map<string, NflInjury>();
   });
   const firstWeek = [...contexts.values()].find((context) => context.week !== null)?.week ?? null;
-  const usage = await loadNflAdvancedUsage(season, firstWeek, fetchImpl).catch((error) => {
+  const usage = await loadNflAdvancedUsage(effectiveSeason, firstWeek, fetchImpl).catch((error) => {
     warnings.push(`Advanced NFL usage unavailable: ${String(error)}`);
     return new Map();
   });
