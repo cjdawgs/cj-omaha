@@ -16,7 +16,7 @@ export async function loadNflAdvancedUsage(
   fetchImpl: typeof fetch = fetch,
 ) {
   const stats = await readNflParquet(
-      `${BASE}/player_stats/player_stats.parquet`,
+      `${BASE}/stats_player/stats_player_week_${season}.parquet`,
       [
         'season', 'week', 'player_id', 'player_display_name', 'recent_team',
         'target_share', 'air_yards_share', 'wopr', 'targets', 'carries',

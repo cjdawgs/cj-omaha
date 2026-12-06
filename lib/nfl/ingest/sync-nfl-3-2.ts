@@ -7,6 +7,7 @@ import { loadNflGameContexts } from './context';
 import { loadNflAdvancedUsage } from './usage';
 import { loadNflKickoffWeather } from './weather';
 import { calculateNfl32EnhancedProjection } from '@/lib/nfl/models/nfl-props-v3.2';
+import { resolveNflSeason } from '@/lib/nfl/data-window';
 import {
   nflNumber,
   nflText,
@@ -18,10 +19,14 @@ export interface SyncNfl32Options {
   slateDate: string;
   season?: number;
   teamFilter?: string;
+  lookbackDays?: number;
+  lookAheadDays?: number;
 }
 
 export interface SyncNfl32Summary {
   slateDate: string;
+  active_season: number;
+  window: Nfl32IngestWindow;
   basePropsUpdated: number;
   props_considered: number;
   props_updated: number;
@@ -35,6 +40,13 @@ export interface SyncNfl32Summary {
   dome_games: number;
   warnings: string[];
 }
+
+type Nfl32IngestWindow = {
+  start: string;
+  end: string;
+  lookbackDays: number;
+  lookAheadDays: number;
+};
 
 interface NflPropRow {
   id: number;
@@ -90,12 +102,11 @@ export async function syncNfl32(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(options.slateDate)) {
     throw new Error('slateDate must use YYYY-MM-DD format');
   }
-  const season = options.season ?? Number(options.slateDate.slice(0, 4));
+  const season = options.season ?? resolveNflSeason(options.slateDate);
   const warnings: string[] = [];
   await ensureAppPropsTable();
   const base = await ingestNfl32(options, fetchImpl);
   warnings.push(...base.warnings);
-  const effectiveSeason = base.effective_season;
 
   const rows = await sql`
     SELECT
@@ -121,6 +132,8 @@ export async function syncNfl32(
   if (props.length === 0) {
     return {
       slateDate: options.slateDate,
+      active_season: base.active_season,
+      window: base.window,
       basePropsUpdated: base.props_updated,
       props_considered: 0,
       props_updated: base.props_updated,
@@ -159,7 +172,7 @@ export async function syncNfl32(
     return new Map<string, NflInjury>();
   });
   const firstWeek = [...contexts.values()].find((context) => context.week !== null)?.week ?? null;
-  const usage = await loadNflAdvancedUsage(effectiveSeason, firstWeek, fetchImpl).catch((error) => {
+  const usage = await loadNflAdvancedUsage(season, firstWeek, fetchImpl).catch((error) => {
     warnings.push(`Advanced NFL usage unavailable: ${String(error)}`);
     return new Map();
   });
@@ -301,6 +314,8 @@ export async function syncNfl32(
   }
   return {
     slateDate: options.slateDate,
+    active_season: base.active_season,
+    window: base.window,
     basePropsUpdated: base.props_updated,
     props_considered: props.length,
     props_updated: enhanced,

@@ -16,6 +16,7 @@ import { gradePropResult } from '@/lib/prop-results';
 import {
   NFL_MODEL_3_2_VERSION,
 } from '@/lib/models/nfl-props-v3.2';
+import { resolveNflDataWindow, resolveNflSeason } from '@/lib/nfl/data-window';
 import {
   NCAA_MODEL_3_2_VERSION,
   NCAA_MODEL_3_2_WEIGHTS,
@@ -196,7 +197,13 @@ interface ModelingSummary {
 
 interface Nfl32SyncSummary {
   slate_date: string;
-  effective_season?: number;
+  active_season: number;
+  window?: {
+    start: string;
+    end: string;
+    lookbackDays: number;
+    lookAheadDays: number;
+  };
   props_considered: number;
   props_updated: number;
   players_matched: number;
@@ -314,6 +321,8 @@ export default function Home() {
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
   const [timeSlotFilters, setTimeSlotFilters] = useState<SpecificTimeSlot[]>([]);
   const [recentWindow, setRecentWindow] = useState<3 | 5 | 10>(5);
+  const [lookbackDays, setLookbackDays] = useState(120);
+  const [lookAheadDays, setLookAheadDays] = useState(60);
   const [topLimit, setTopLimit] = useState<number>(20);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   
@@ -641,9 +650,11 @@ export default function Home() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          season: new Date(selectedDate).getFullYear(),
+          season: resolveNflSeason(selectedDate),
           slateDate: selectedDate,
           teamFilter: ncaafTeamFilter,
+          lookbackDays,
+          lookAheadDays,
         }),
       });
       const data = await response.json() as Nfl32SyncSummary & { error?: string };
@@ -653,7 +664,7 @@ export default function Home() {
     } catch (error) {
       setNfl32Summary({
         slate_date: selectedDate,
-        effective_season: undefined,
+        active_season: resolveNflSeason(selectedDate),
         props_considered: 0,
         props_updated: 0,
         players_matched: 0,
@@ -907,6 +918,10 @@ export default function Home() {
   const historicalHits = lookbackSummary?.hits ?? 0;
   const historicalMisses = lookbackSummary?.misses ?? 0;
   const historicalHitRate = lookbackSummary?.hitRate ?? null;
+  const nflDataWindow = useMemo(
+    () => resolveNflDataWindow(selectedDate, lookbackDays, lookAheadDays),
+    [selectedDate, lookbackDays, lookAheadDays]
+  );
 
   return (
     <div
@@ -1063,6 +1078,53 @@ export default function Home() {
                     </button>
                   ))}
                 </div>}
+
+                <div
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs ${
+                    leagueFilter === 'NCAA'
+                      ? 'border-slate-800 bg-slate-900/50 text-slate-600'
+                      : 'border-blue-500/20 bg-slate-950'
+                  }`}
+                  title={`NFL 3.2 data window for ${selectedDate}: ${nflDataWindow.start} through ${nflDataWindow.end} (${lookbackDays} days before, ${lookAheadDays} days after). Saved with every generated NFL 3.2 payload.`}
+                >
+                  <span className="font-semibold text-slate-400">NFL data window:</span>
+                  <label className="flex items-center gap-1">
+                    <span className="text-slate-500">Before</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={730}
+                      step={1}
+                      value={lookbackDays}
+                      disabled={leagueFilter === 'NCAA'}
+                      onChange={(event) => setLookbackDays(
+                        Math.min(730, Math.max(0, Number(event.target.value) || 0))
+                      )}
+                      className="w-16 rounded bg-slate-900 px-2 py-1 text-center font-bold text-blue-300 focus:outline-none disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed"
+                      aria-label="NFL data lookback days"
+                      title={`Include data from ${lookbackDays} days before ${selectedDate}.`}
+                    />
+                    <span className="text-slate-500">days</span>
+                  </label>
+                  <label className="flex items-center gap-1">
+                    <span className="text-slate-500">After</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      step={1}
+                      value={lookAheadDays}
+                      disabled={leagueFilter === 'NCAA'}
+                      onChange={(event) => setLookAheadDays(
+                        Math.min(365, Math.max(0, Number(event.target.value) || 0))
+                      )}
+                      className="w-16 rounded bg-slate-900 px-2 py-1 text-center font-bold text-blue-300 focus:outline-none disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed"
+                      aria-label="NFL data forward days"
+                      title={`Include data through ${lookAheadDays} days after ${selectedDate}.`}
+                    />
+                    <span className="text-slate-500">days</span>
+                  </label>
+                </div>
 
                 {/* Top Ranking Limit Selector */}
                 <div className="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 text-xs">
@@ -1331,9 +1393,8 @@ export default function Home() {
                     NFL 3.2: {nfl32Summary.props_updated}/{nfl32Summary.props_considered} props updated ·
                     {' '}{nfl32Summary.players_matched} players matched · {nfl32Summary.weather_requests} weather
                     requests · {nfl32Summary.dome_games} dome props.
-                    {nfl32Summary.effective_season
-                      && nfl32Summary.effective_season !== Number(selectedDate.slice(0, 4))
-                      ? ` Using nflverse ${nfl32Summary.effective_season} baselines because ${selectedDate.slice(0, 4)} player stats are not published.`
+                    {nfl32Summary.window
+                      ? ` Window ${nfl32Summary.window.start} → ${nfl32Summary.window.end}.`
                       : ''}
                     {nfl32Summary.warnings.length ? ` Warnings: ${nfl32Summary.warnings.join(' ')}` : ''}
                   </span>
