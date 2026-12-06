@@ -243,6 +243,8 @@ async function collectOddsProps(
   creditsSpent: number;
   creditsRemaining: number | null;
   requests: number;
+  teams: string[];
+  slateDate: string | undefined;
 }> {
   const props: NcaafProp[] = [];
   let creditsSpent = 0;
@@ -315,7 +317,24 @@ async function collectOddsProps(
   if (filters.length > 0 && events.length === 0) {
     warnings.push('No active NCAAF games matched the team filter.');
   }
-  return { props, creditsSpent, creditsRemaining, requests };
+  const teams = [...new Set(events.flatMap((event) => {
+    const eventTeams = [event.away_team, event.home_team];
+    if (filters.length === 0) return eventTeams;
+    return eventTeams.filter((team) => {
+      const teamKey = normalize_player_key(team);
+      return filters.some((filter) => teamKey.includes(filter));
+    });
+  }))];
+  return {
+    props,
+    creditsSpent,
+    creditsRemaining,
+    requests,
+    teams,
+    slateDate: events[0]
+      ? getDateInTimeZone(events[0].commence_time)
+      : undefined,
+  };
 }
 
 async function collectCfbdStats(
@@ -630,9 +649,18 @@ export async function collectNcaafDatasets(
     creditsSpent: number;
     creditsRemaining: number | null;
     requests: number;
+    teams: string[];
+    slateDate: string | undefined;
   };
   if (input.freezeOdds) {
-    odds = { props: [], creditsSpent: 0, creditsRemaining: null, requests: 0 };
+    odds = {
+      props: [],
+      creditsSpent: 0,
+      creditsRemaining: null,
+      requests: 0,
+      teams: [],
+      slateDate: undefined,
+    };
     warnings.push('Odds API pull is frozen; existing prop rows were retained.');
   } else if (oddsKey) {
     try {
@@ -646,12 +674,37 @@ export async function collectNcaafDatasets(
       );
     } catch (error) {
       warnings.push(`Odds events unavailable: ${error instanceof Error ? error.message : String(error)}`);
-      odds = { props: [], creditsSpent: 0, creditsRemaining: null, requests: 1 };
+      odds = {
+        props: [],
+        creditsSpent: 0,
+        creditsRemaining: null,
+        requests: 1,
+        teams: [],
+        slateDate: undefined,
+      };
     }
   } else {
     warnings.push('ODDS_API_KEY is not configured; prop lines were not refreshed.');
-    odds = { props: [], creditsSpent: 0, creditsRemaining: null, requests: 0 };
+    odds = {
+      props: [],
+      creditsSpent: 0,
+      creditsRemaining: null,
+      requests: 0,
+      teams: [],
+      slateDate: undefined,
+    };
   }
+
+  const modelScope = input.modelScope?.teams.length
+    ? input.modelScope
+    : odds.teams.length > 0
+      ? {
+          teams: odds.teams,
+          playerKeys: [...new Set(odds.props.map((prop) => prop.player_key))],
+          slateDate: input.slateDate ?? odds.slateDate ?? getDateInTimeZone(new Date()),
+          recentWindow: input.recentWindow ?? 5,
+        }
+      : input.modelScope;
 
   let stats: NcaafPlayerStat[] = [];
   let cfbdRequests = 0;
@@ -661,9 +714,9 @@ export async function collectNcaafDatasets(
   if (input.freezeCfbd) {
     warnings.push('CFBD pull is frozen; existing season stats were retained.');
   } else if (cfbdKey) {
-    cfbdRequests = 2 * (input.modelScope?.teams.length || 1);
-    stats = await collectCfbdStats(fetchImpl, cfbdKey, season, warnings, input.modelScope?.teams);
-    const modelData = await collectCfbdModelData(fetchImpl, cfbdKey, season, warnings, input.modelScope);
+    cfbdRequests = 2 * (modelScope?.teams.length || 1);
+    stats = await collectCfbdStats(fetchImpl, cfbdKey, season, warnings, modelScope?.teams);
+    const modelData = await collectCfbdModelData(fetchImpl, cfbdKey, season, warnings, modelScope);
     cfbdRequests += modelData.requests;
     gameStats = modelData.gameStats;
     teamAnalytics = modelData.teamAnalytics;
@@ -688,7 +741,7 @@ export async function collectNcaafDatasets(
     gameStats,
     teamAnalytics,
     games,
-    scope: input.modelScope,
+    scope: modelScope,
     summary: {
       props_count: odds.props.length,
       stats_count: stats.length,

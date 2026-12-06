@@ -22,6 +22,13 @@ export interface ModelingSyncSummary {
   warnings: string[];
 }
 
+export interface HistoricalResultsSummary {
+  slate_date: string;
+  teams: number;
+  records: number;
+  warnings: string[];
+}
+
 interface ScopedProp {
   odds_game_id: string;
   player_key: string;
@@ -433,6 +440,40 @@ async function syncHistoricalPlayerResults(
   return rows.length;
 }
 
+export async function syncHistoricalResults(
+  options: Pick<ModelingSyncOptions, 'season' | 'slateDate' | 'teamFilter'> = {}
+): Promise<HistoricalResultsSummary> {
+  if (!sql) throw new Error('DATABASE_URL is not configured');
+  const apiKey = process.env.CFBD_API_KEY?.trim();
+  if (!apiKey) throw new Error('CFBD_API_KEY is not configured');
+  const slateDate = options.slateDate ?? getDateInTimeZone(new Date());
+  if (slateDate >= getDateInTimeZone(new Date())) {
+    throw new Error('Official results can only be loaded for a completed historical slate.');
+  }
+  const season = options.season ?? Number(slateDate.slice(0, 4));
+  const warnings: string[] = [];
+  const scopedProps = await getScopedProps(slateDate, options.teamFilter);
+  if (scopedProps.length === 0) {
+    warnings.push(`No retained props exist for ${slateDate}. Load the slate before requesting official results.`);
+  }
+  const records = await syncHistoricalPlayerResults(
+    scopedProps,
+    season,
+    slateDate,
+    apiKey,
+    warnings
+  );
+  if (records === 0 && scopedProps.length > 0) {
+    warnings.push(`No finalized player results were available for ${slateDate}.`);
+  }
+  return {
+    slate_date: slateDate,
+    teams: new Set(scopedProps.map((prop) => prop.team).filter(Boolean)).size,
+    records,
+    warnings,
+  };
+}
+
 async function syncGameEnvironment(
   scopedProps: ScopedProp[],
   season: number,
@@ -446,29 +487,42 @@ async function syncGameEnvironment(
   const teams = [...new Set(scopedProps
     .map((prop) => prop.team)
     .filter((team): team is string => Boolean(team)))];
-  const venues = await fetchJson(
-    `${CFBD_BASE_URL}/venues`,
-    { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
-  ) as Array<Record<string, unknown>>;
+  let venues: Array<Record<string, unknown>> = [];
+  try {
+    venues = await fetchJson(
+      `${CFBD_BASE_URL}/venues`,
+      { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
+    ) as Array<Record<string, unknown>>;
+  } catch (error) {
+    warnings.push(`CFBD venue data unavailable: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const gameRows = new Map<string, Record<string, unknown>>();
   const lineRows = new Map<string, Record<string, unknown>>();
   for (const team of teams) {
-    const games = await fetchJson(
-      `${CFBD_BASE_URL}/games?year=${season}&team=${encodeURIComponent(team)}&seasonType=regular`,
-      { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
-    ) as Array<Record<string, unknown>>;
-    const lines = await fetchJson(
-      `${CFBD_BASE_URL}/lines?year=${season}&team=${encodeURIComponent(team)}&seasonType=regular`,
-      { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
-    ) as Array<Record<string, unknown>>;
-    games.forEach((game) => {
-      const key = `${teamKey(String(game.homeTeam))}:${teamKey(String(game.awayTeam))}`;
-      gameRows.set(key, game);
-    });
-    lines.forEach((line) => {
-      const key = `${teamKey(String(line.homeTeam))}:${teamKey(String(line.awayTeam))}`;
-      lineRows.set(key, line);
-    });
+    try {
+      const games = await fetchJson(
+        `${CFBD_BASE_URL}/games?year=${season}&team=${encodeURIComponent(team)}&seasonType=regular`,
+        { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
+      ) as Array<Record<string, unknown>>;
+      games.forEach((game) => {
+        const key = `${teamKey(String(game.homeTeam))}:${teamKey(String(game.awayTeam))}`;
+        gameRows.set(key, game);
+      });
+    } catch (error) {
+      warnings.push(`CFBD games unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      const lines = await fetchJson(
+        `${CFBD_BASE_URL}/lines?year=${season}&team=${encodeURIComponent(team)}&seasonType=regular`,
+        { headers: { Authorization: `Bearer ${apiKey}` }, timeoutMs: 60_000 }
+      ) as Array<Record<string, unknown>>;
+      lines.forEach((line) => {
+        const key = `${teamKey(String(line.homeTeam))}:${teamKey(String(line.awayTeam))}`;
+        lineRows.set(key, line);
+      });
+    } catch (error) {
+      warnings.push(`CFBD lines unavailable for ${team}: ${error instanceof Error ? error.message : String(error)}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 

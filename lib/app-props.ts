@@ -214,6 +214,35 @@ export async function ensureAppPropsTable() {
     )
   `;
   await sql`
+    CREATE TABLE IF NOT EXISTS app_model_predictions (
+      id BIGSERIAL PRIMARY KEY,
+      prop_external_id TEXT NOT NULL,
+      slate_date DATE NOT NULL,
+      game_time TIMESTAMP WITH TIME ZONE,
+      player TEXT NOT NULL,
+      team TEXT NOT NULL,
+      league TEXT NOT NULL,
+      prop_type TEXT NOT NULL,
+      sportsbook_line NUMERIC NOT NULL,
+      sportsbook TEXT NOT NULL,
+      odds TEXT,
+      direction TEXT NOT NULL,
+      model_score NUMERIC NOT NULL,
+      edge_pct NUMERIC NOT NULL,
+      projection NUMERIC,
+      evidence_status TEXT NOT NULL,
+      tier TEXT NOT NULL,
+      component_details JSONB NOT NULL DEFAULT '[]'::jsonb,
+      snapshot_kind TEXT NOT NULL CHECK (snapshot_kind IN ('pre-game', 'reconstructed')),
+      captured_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (slate_date, prop_external_id)
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS app_model_predictions_date_idx
+    ON app_model_predictions (slate_date, model_score DESC)
+  `;
+  await sql`
     CREATE OR REPLACE VIEW ncaaf_enriched_props AS
     SELECT
       props.*,

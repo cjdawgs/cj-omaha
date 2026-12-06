@@ -14,7 +14,18 @@ export async function GET() {
     await ensureAppPropsTable();
 
     const props = await sql`
-      WITH season_stat_inputs AS MATERIALIZED (
+      WITH normalized_props AS MATERIALIZED (
+        SELECT
+          prop.*,
+          regexp_replace(
+            regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
+            '[^a-z0-9]',
+            '',
+            'g'
+          ) AS normalized_player_key
+        FROM app_props prop
+      ),
+      season_stat_inputs AS MATERIALIZED (
         SELECT
           player_key,
           season,
@@ -78,6 +89,84 @@ export async function GET() {
         GROUP BY player_key, season, ranked_game_stats.category, ranked_game_stats.stat_type
         HAVING COUNT(*) FILTER (WHERE game_rank <= 10) >= 10
       ),
+      as_of_ranked_game_stats AS MATERIALIZED (
+        SELECT
+          prop.external_id,
+          (prop."gameTime" AT TIME ZONE 'America/New_York')::date AS slate_date,
+          game_stat.player_key,
+          game_stat.season,
+          game_stat.category,
+          game_stat.stat_type,
+          game_stat.stat_value,
+          ROW_NUMBER() OVER (
+            PARTITION BY
+              prop.external_id,
+              game_stat.category,
+              game_stat.stat_type
+            ORDER BY game_stat.game_date DESC, game_stat.week DESC, game_stat.game_id DESC
+          ) AS game_rank
+        FROM normalized_props prop
+        JOIN base_game_stats game_stat
+          ON game_stat.player_key = prop.normalized_player_key
+          AND game_stat.game_date < (
+            prop."gameTime" AT TIME ZONE 'America/New_York'
+          )::date
+      ),
+      as_of_stat_inputs AS MATERIALIZED (
+        SELECT external_id, slate_date, season, 'recent3'::text AS category,
+          (category || ':' || stat_type) AS stat_type,
+          AVG(stat_value) FILTER (WHERE game_rank <= 3) AS stat_value
+        FROM as_of_ranked_game_stats
+        GROUP BY external_id, slate_date, season, category, stat_type
+        HAVING COUNT(*) FILTER (WHERE game_rank <= 3) >= 3
+        UNION ALL
+        SELECT external_id, slate_date, season, 'recent5'::text AS category,
+          (category || ':' || stat_type) AS stat_type,
+          AVG(stat_value) FILTER (WHERE game_rank <= 5) AS stat_value
+        FROM as_of_ranked_game_stats
+        GROUP BY external_id, slate_date, season, category, stat_type
+        HAVING COUNT(*) FILTER (WHERE game_rank <= 5) >= 5
+        UNION ALL
+        SELECT external_id, slate_date, season, 'recent10'::text AS category,
+          (category || ':' || stat_type) AS stat_type,
+          AVG(stat_value) FILTER (WHERE game_rank <= 10) AS stat_value
+        FROM as_of_ranked_game_stats
+        GROUP BY external_id, slate_date, season, category, stat_type
+        HAVING COUNT(*) FILTER (WHERE game_rank <= 10) >= 10
+        UNION ALL
+        SELECT external_id, slate_date, season, category, stat_type,
+          AVG(stat_value) AS stat_value
+        FROM as_of_ranked_game_stats
+        GROUP BY external_id, slate_date, season, category, stat_type
+      ),
+      as_of_stat_percentiles AS MATERIALIZED (
+        SELECT
+          source_stat.*,
+          ROUND(
+            PERCENT_RANK() OVER (
+              PARTITION BY source_stat.slate_date, source_stat.season,
+                source_stat.category, source_stat.stat_type
+              ORDER BY source_stat.stat_value
+            )::numeric * 100
+          )::int AS percentile
+        FROM as_of_stat_inputs source_stat
+      ),
+      as_of_season_profiles AS MATERIALIZED (
+        SELECT
+          external_id,
+          jsonb_agg(
+            jsonb_build_object(
+              'category', category,
+              'stat_type', stat_type,
+              'stat_value', stat_value,
+              'percentile', percentile,
+              'season', season
+            )
+            ORDER BY category, stat_type
+          ) AS season_stats
+        FROM as_of_stat_percentiles
+        GROUP BY external_id
+      ),
       stat_percentiles AS MATERIALIZED (
         SELECT
           source_stat.*,
@@ -109,17 +198,6 @@ export async function GET() {
         FROM stat_percentiles
         GROUP BY player_key
       ),
-      normalized_props AS MATERIALIZED (
-        SELECT
-          prop.*,
-          regexp_replace(
-            regexp_replace(lower(prop.player), '\s+(jr|sr|ii|iii|iv)\.?$', ''),
-            '[^a-z0-9]',
-            '',
-            'g'
-          ) AS normalized_player_key
-        FROM app_props prop
-      ),
       player_team_lookup AS MATERIALIZED (
         SELECT player_key, MAX(team) AS team
         FROM ncaaf_player_stats
@@ -141,7 +219,11 @@ export async function GET() {
       )
       SELECT
         prop.*,
-        COALESCE(stats.season_stats, '[]'::jsonb) AS "seasonStats",
+        COALESCE(
+          as_of_stats.season_stats,
+          stats.season_stats,
+          '[]'::jsonb
+        ) AS "seasonStats",
         injury.status AS "injuryStatus",
         injury.comment AS "injuryComment",
         injury.updated_date AS "injuryUpdatedDate",
@@ -154,6 +236,8 @@ export async function GET() {
       FROM normalized_props prop
       LEFT JOIN season_profiles stats
         ON stats.player_key = prop.normalized_player_key
+      LEFT JOIN as_of_season_profiles as_of_stats
+        ON as_of_stats.external_id = prop.external_id
       LEFT JOIN LATERAL (
         SELECT status, comment, updated_date
         FROM ncaaf_injuries current_injury

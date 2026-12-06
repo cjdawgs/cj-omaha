@@ -16,12 +16,13 @@ import { gradePropResult } from '@/lib/prop-results';
 import {
   NCAA_MODEL_3_2_VERSION,
   NCAA_MODEL_3_2_WEIGHTS,
-  calculateNcaaModel3_2,
+  calculateNcaaPropEdge,
 } from '@/lib/ncaa-model';
 import { parseImportedProps } from '@/lib/slate-import';
 
 interface PropRecord {
   id: number;
+  external_id?: string;
   player: string;
   team: string;
   league: string;
@@ -127,76 +128,46 @@ interface ModelingSummary {
   warnings: string[];
 }
 
+interface LookbackPrediction {
+  externalId: string;
+  player: string;
+  modelScore: number;
+  tier: string;
+  snapshotKind: 'pre-game' | 'reconstructed';
+  actualValue: number | null;
+  resultStatus: 'hit' | 'miss' | 'push' | 'pending';
+  netUnits: number | null;
+}
+
+interface LookbackSummary {
+  total: number;
+  settled: number;
+  hits: number;
+  misses: number;
+  pushes: number;
+  pending: number;
+  hitRate: number | null;
+  netUnits: number | null;
+  roi: number | null;
+  averageModelScore: number | null;
+  preGameCount: number;
+  reconstructedCount: number;
+  tiers: Array<{
+    tier: string;
+    total: number;
+    settled: number;
+    hits: number;
+    misses: number;
+    hitRate: number | null;
+  }>;
+}
+
 const getConfidenceTier = (score: number) => {
   if (score >= 70) return { label: 'Elite', color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 shadow-emerald-500/10' };
   if (score >= 65) return { label: 'High Confidence', color: 'bg-teal-500/20 text-teal-300 border-teal-500/40' };
   if (score >= 60) return { label: 'Strong', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
   if (score >= 55) return { label: 'Watchlist', color: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
   return { label: 'Pass', color: 'bg-slate-700/40 text-slate-400 border-slate-600/40' };
-};
-
-const calculatePropEdge = (prop: PropRecord) => {
-  const workload = prop.workloadScore == null ? undefined : Number(prop.workloadScore);
-  const matchup = prop.matchupScore == null ? undefined : Number(prop.matchupScore);
-  const market = prop.marketScore == null ? undefined : Number(prop.marketScore);
-  const line = Number(prop.sportsbookLine);
-  const statProfile = prop.propType.includes('Passing')
-    ? { category: 'passing', target: prop.propType.includes('TD') ? 'TD' : 'YDS', volume: 'ATT', efficiency: prop.propType.includes('TD') ? 'PCT' : 'YPA' }
-    : prop.propType.includes('Receiving') || prop.propType.includes('Receptions')
-      ? { category: 'receiving', target: prop.propType.includes('Receptions') ? 'REC' : 'YDS', volume: 'REC', efficiency: 'YPR' }
-      : { category: 'rushing', target: prop.propType.includes('TD') ? 'TD' : 'YDS', volume: 'CAR', efficiency: 'YPC' };
-  const getStatPercentile = (statType: string) =>
-    prop.seasonStats?.find((stat) =>
-      stat.category === statProfile.category && stat.stat_type === statType
-    )?.percentile;
-  const season = getStatPercentile(statProfile.target);
-  const roleHealthWorkload = getStatPercentile(statProfile.volume);
-  const opportunityEfficiency = getStatPercentile(statProfile.efficiency);
-  const positionMarketHistory = prop.bookmakers_count
-    ? Math.min(100, 40 + prop.bookmakers_count * 12)
-    : undefined;
-  const getRecent = (window: string) =>
-    prop.seasonStats?.find((stat) =>
-      stat.category === window
-      && stat.stat_type === `${statProfile.category}:${statProfile.target}`
-    )?.percentile;
-  const opponentMetric = prop.propType.includes('Rushing')
-    ? 'defense.rushingPlays.ppa'
-    : 'defense.passingPlays.ppa';
-  const opponentDefense = prop.opponentAnalytics
-    ?.find((metric) => metric.stat_type === opponentMetric)?.percentile;
-  const gameScriptPace = prop.teamAnalytics
-    ?.find((metric) => metric.stat_type === 'offense.plays')?.percentile;
-  const weatherVenue = prop.gameContext
-    ? prop.gameContext.indoor === true ? 90 : prop.gameContext.venue ? 55 : undefined
-    : undefined;
-  const restTravelSituational = prop.gameContext?.restDays == null
-    ? undefined
-    : Math.max(35, Math.min(100, 55 + prop.gameContext.restDays * 5
-      - (prop.gameContext.neutralSite ? 10 : 0)
-      - (prop.gameContext.conferenceGame ? 5 : 0)));
-
-  return calculateNcaaModel3_2({
-    recent3: getRecent('recent3'),
-    recent5: getRecent('recent5'),
-    recent10: getRecent('recent10'),
-    season,
-    positionMarketHistory,
-    weatherVenue,
-    roleHealthWorkload: workload ?? roleHealthWorkload,
-    opponentDefense: matchup ?? opponentDefense,
-    opportunityEfficiency,
-    gameScriptPace,
-    restTravelSituational,
-    marketLineValue: market,
-    exactLineVerified: Boolean(prop.sportsbook && Number.isFinite(line)),
-    injuryStatusVerified: prop.injuryStatus !== undefined,
-    weatherVerified: weatherVenue !== undefined,
-    matchupVerified: matchup !== undefined || opponentDefense !== undefined,
-    roleVerified: prop.roster_verified === true || prop.roleStatus !== undefined,
-    sportsbookLine: line,
-    direction: prop.direction,
-  });
 };
 
 export default function Home() {
@@ -227,6 +198,11 @@ export default function Home() {
   const [showDataLegend, setShowDataLegend] = useState(false);
   const [modelingSummary, setModelingSummary] = useState<ModelingSummary | null>(null);
   const [modelingSyncMode, setModelingSyncMode] = useState<'quick' | 'full' | null>(null);
+  const [lookbackSummary, setLookbackSummary] = useState<LookbackSummary | null>(null);
+  const [lookbackPredictions, setLookbackPredictions] = useState<LookbackPrediction[]>([]);
+  const [lookbackStatus, setLookbackStatus] = useState('');
+  const [isLoadingLookback, setIsLoadingLookback] = useState(false);
+  const [isLoadingOfficialResults, setIsLoadingOfficialResults] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -503,6 +479,41 @@ export default function Home() {
     }
   };
 
+  const loadOfficialResults = async () => {
+    if (isDevTestMode) {
+      setLookbackStatus('DEV / Test Mode is on. Official CFBD result retrieval is disabled to protect credits.');
+      return;
+    }
+    setIsLoadingOfficialResults(true);
+    setLookbackStatus('Loading official finalized player results…');
+    try {
+      const response = await fetch('/api/ncaaf/results', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          season: new Date(selectedDate).getFullYear(),
+          slateDate: selectedDate,
+          teamFilter: ncaafTeamFilter,
+        }),
+      });
+      const data = await response.json() as {
+        records?: number;
+        teams?: number;
+        warnings?: string[];
+        error?: string;
+      };
+      if (!response.ok) throw new Error(data.error || 'Official result loading failed');
+      await fetchProps();
+      setLookbackStatus(data.records
+        ? `Loaded ${data.records} official stat records across ${data.teams ?? 0} teams.`
+        : data.warnings?.[0] || 'No finalized official results were available.');
+    } catch (error) {
+      setLookbackStatus(error instanceof Error ? error.message : 'Official result loading failed');
+    } finally {
+      setIsLoadingOfficialResults(false);
+    }
+  };
+
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -536,7 +547,7 @@ export default function Home() {
 
   const evaluatedProps = useMemo(() => {
     return propsData.map((prop) => {
-      const calc = calculatePropEdge(prop);
+      const calc = calculateNcaaPropEdge(prop);
       const isMarketOnly = prop.recentProdScore == null
         && prop.workloadScore == null
         && prop.matchupScore == null
@@ -589,18 +600,86 @@ export default function Home() {
     [rankedProps, topLimit]
   );
 
+  useEffect(() => {
+    let cancelled = false;
+    const slatePredictions = evaluatedProps
+      .filter((prop) =>
+        prop.league === 'NCAA'
+        && prop.gameTime
+        && getDateInTimeZone(prop.gameTime) === selectedDate
+        && prop.direction
+      )
+      .map((prop) => ({
+        externalId: prop.external_id ?? `app-prop-${prop.id}`,
+        slateDate: selectedDate,
+        gameTime: prop.gameTime ?? null,
+        player: prop.player,
+        team: prop.team,
+        league: prop.league,
+        propType: prop.propType,
+        sportsbookLine: Number(prop.sportsbookLine),
+        sportsbook: prop.sportsbook,
+        odds: prop.odds ?? null,
+        direction: prop.direction,
+        modelScore: prop.modelScore,
+        edgePct: prop.edgePct,
+        projection: prop.projection,
+        evidenceStatus: prop.evidenceStatus,
+        tier: prop.tierInfo.label,
+        componentDetails: prop.componentDetails,
+      }));
+    const isHistorical = selectedDate < getTodayDateString();
+    if (slatePredictions.length === 0 && !isHistorical) return;
+
+    void (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      setLookbackSummary(null);
+      setLookbackPredictions([]);
+      setLookbackStatus('');
+      setIsLoadingLookback(true);
+      try {
+        if (slatePredictions.length > 0) {
+          const saveResponse = await fetch('/api/ncaaf/model-lookback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              predictions: slatePredictions,
+              allowReconstruction: isHistorical,
+            }),
+          });
+          if (!saveResponse.ok) {
+            const saveError = await saveResponse.json().catch(() => ({}));
+            throw new Error(saveError.error || 'Unable to save model snapshots');
+          }
+        }
+
+        if (!isHistorical) return;
+        const response = await fetch(`/api/ncaaf/model-lookback?date=${selectedDate}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Unable to load historical performance');
+        if (cancelled) return;
+        setLookbackSummary(data.summary ?? null);
+        setLookbackPredictions(Array.isArray(data.predictions) ? data.predictions : []);
+      } catch (error) {
+        if (!cancelled) {
+          setLookbackStatus(error instanceof Error ? error.message : 'Unable to load historical performance');
+        }
+      } finally {
+        if (!cancelled) setIsLoadingLookback(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [evaluatedProps, selectedDate]);
+
   const lastLoadedSlateDate = feedCredits?.slate_date?.slice(0, 10);
   const selectedSlateHasNoRows = filteredProps.length === 0 && !searchQuery.trim();
   const isHistoricalSlate = Boolean(selectedDate && selectedDate < getTodayDateString());
-  const historicalHits = isHistoricalSlate
-    ? filteredProps.filter((prop) => prop.resultStatus === 'hit').length
-    : 0;
-  const historicalMisses = isHistoricalSlate
-    ? filteredProps.filter((prop) => prop.resultStatus === 'miss').length
-    : 0;
-  const historicalHitRate = historicalHits + historicalMisses > 0
-    ? Math.round(historicalHits / (historicalHits + historicalMisses) * 100)
-    : null;
+  const historicalHits = lookbackSummary?.hits ?? 0;
+  const historicalMisses = lookbackSummary?.misses ?? 0;
+  const historicalHitRate = lookbackSummary?.hitRate ?? null;
 
   return (
     <div
@@ -994,22 +1073,92 @@ export default function Home() {
             )}
 
             {isHistoricalSlate && (
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs text-slate-400">
-                <strong className="text-slate-200">Historical grading</strong>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/70" /> Hit
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-red-400/70" /> Miss
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-slate-500" /> Pending / push
-                </span>
-                <span className="ml-auto text-slate-500">
-                  {historicalHitRate == null
-                    ? 'Run Full Modeling Sync for finalized CFBD results on this date.'
-                    : `${historicalHits} hit · ${historicalMisses} missed · ${historicalHitRate}% directional hit rate`}
-                </span>
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs text-slate-400">
+                <div className="flex flex-wrap items-center gap-3">
+                  <strong className="text-slate-200">Historical model performance</strong>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/70" /> Hit
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-red-400/70" /> Miss
+                  </span>
+                  <button
+                    type="button"
+                    onClick={loadOfficialResults}
+                    disabled={isLoadingOfficialResults || isDevTestMode}
+                    aria-busy={isLoadingOfficialResults}
+                    title={isDevTestMode
+                      ? 'Disabled in DEV / Test Mode to protect CFBD credits.'
+                      : 'Load finalized CFBD player stats for this historical date without rebuilding the full modeling dataset.'}
+                    className={`ml-auto inline-flex items-center rounded-xl border px-4 py-2.5 font-bold shadow-lg transition-all ${
+                      isLoadingOfficialResults
+                        ? 'animate-pulse border-amber-300 bg-amber-300 text-slate-950'
+                        : 'border-amber-300/60 bg-amber-400 text-slate-950 shadow-amber-500/20 hover:bg-amber-300'
+                    } disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800 disabled:text-slate-500 disabled:shadow-none`}
+                  >
+                    {isLoadingOfficialResults ? 'Loading Official Results…' : 'Load Official Results'}
+                  </button>
+                  <span className="w-full text-slate-500 sm:w-auto sm:max-w-xl">
+                    {isLoadingLookback
+                      ? 'Building the full-slate lookback…'
+                      : lookbackStatus || (historicalHitRate == null
+                        ? 'Run Full Modeling Sync for finalized CFBD results on this date.'
+                        : `${historicalHits} hit · ${historicalMisses} missed · ${historicalHitRate}% directional hit rate`)}
+                  </span>
+                </div>
+                {lookbackSummary && (
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                      <span className="block text-slate-500">Full slate</span>
+                      <strong className="text-slate-200">{lookbackSummary.settled}/{lookbackSummary.total} settled</strong>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                      <span className="block text-slate-500">Average model score</span>
+                      <strong className="text-slate-200">{lookbackSummary.averageModelScore ?? '—'}/100</strong>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                      <span className="block text-slate-500">Net units</span>
+                      <strong className={lookbackSummary.netUnits != null && lookbackSummary.netUnits >= 0
+                        ? 'text-emerald-300'
+                        : 'text-red-300'}>
+                        {lookbackSummary.netUnits == null ? '—' : `${lookbackSummary.netUnits > 0 ? '+' : ''}${lookbackSummary.netUnits}`}
+                      </strong>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                      <span className="block text-slate-500">Return on investment</span>
+                      <strong className="text-slate-200">
+                        {lookbackSummary.roi == null ? '—' : `${lookbackSummary.roi > 0 ? '+' : ''}${lookbackSummary.roi}%`}
+                      </strong>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                      <span className="block text-slate-500">Snapshot quality</span>
+                      <strong className="text-slate-200">{lookbackSummary.preGameCount} pre-game</strong>
+                      {lookbackSummary.reconstructedCount > 0 && (
+                        <span className="block text-amber-300/80">
+                          {lookbackSummary.reconstructedCount} reconstructed
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {lookbackSummary?.tiers.length ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {lookbackSummary.tiers.map((tier) => (
+                      <span
+                        key={tier.tier}
+                        className="rounded-full border border-slate-700 bg-slate-950/60 px-2.5 py-1 text-[10px] text-slate-400"
+                      >
+                        {tier.tier}: {tier.hits}/{tier.settled} ({tier.hitRate == null ? 'pending' : `${tier.hitRate}%`})
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {lookbackPredictions.some((prediction) => prediction.snapshotKind === 'reconstructed') && (
+                  <p className="mt-3 text-[11px] text-amber-200/70">
+                    Reconstructed rows were captured after kickoff from the retained slate and available model inputs.
+                    They are useful for directional review but are not treated as clean pre-game backtest evidence.
+                  </p>
+                )}
               </div>
             )}
 

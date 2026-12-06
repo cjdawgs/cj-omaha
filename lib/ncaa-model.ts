@@ -60,6 +60,40 @@ export interface NcaaModelResult {
   }>;
 }
 
+export interface NcaaPropModelInput {
+  sportsbookLine: number;
+  propType: string;
+  sportsbook: string;
+  direction?: 'over' | 'under';
+  workloadScore?: number | null;
+  matchupScore?: number | null;
+  marketScore?: number | null;
+  bookmakers_count?: number | null;
+  roster_verified?: boolean | null;
+  injuryStatus?: string | null;
+  roleStatus?: string;
+  seasonStats?: Array<{
+    category: string;
+    stat_type: string;
+    percentile?: number;
+  }> | null;
+  opponentAnalytics?: Array<{
+    stat_type: string;
+    percentile: number;
+  }> | null;
+  teamAnalytics?: Array<{
+    stat_type: string;
+    percentile: number;
+  }> | null;
+  gameContext?: {
+    venue: string | null;
+    indoor: boolean | null;
+    neutralSite: boolean | null;
+    conferenceGame: boolean | null;
+    restDays: number | null;
+  } | null;
+}
+
 const clampScore = (value: number) =>
   Math.max(0, Math.min(100, Math.round(value)));
 
@@ -148,4 +182,68 @@ export function calculateNcaaModel3_2(input: NcaaModelInput): NcaaModelResult {
     missingGates,
     componentDetails,
   };
+}
+
+export function calculateNcaaPropEdge(prop: NcaaPropModelInput) {
+  const workload = prop.workloadScore == null ? undefined : Number(prop.workloadScore);
+  const matchup = prop.matchupScore == null ? undefined : Number(prop.matchupScore);
+  const market = prop.marketScore == null ? undefined : Number(prop.marketScore);
+  const line = Number(prop.sportsbookLine);
+  const statProfile = prop.propType.includes('Passing')
+    ? { category: 'passing', target: prop.propType.includes('TD') ? 'TD' : 'YDS', volume: 'ATT', efficiency: prop.propType.includes('TD') ? 'PCT' : 'YPA' }
+    : prop.propType.includes('Receiving') || prop.propType.includes('Receptions')
+      ? { category: 'receiving', target: prop.propType.includes('Receptions') ? 'REC' : 'YDS', volume: 'REC', efficiency: 'YPR' }
+      : { category: 'rushing', target: prop.propType.includes('TD') ? 'TD' : 'YDS', volume: 'CAR', efficiency: 'YPC' };
+  const getStatPercentile = (statType: string) =>
+    prop.seasonStats?.find((stat) =>
+      stat.category === statProfile.category && stat.stat_type === statType
+    )?.percentile;
+  const season = getStatPercentile(statProfile.target);
+  const roleHealthWorkload = getStatPercentile(statProfile.volume);
+  const opportunityEfficiency = getStatPercentile(statProfile.efficiency);
+  const positionMarketHistory = prop.bookmakers_count
+    ? Math.min(100, 40 + prop.bookmakers_count * 12)
+    : undefined;
+  const getRecent = (window: string) =>
+    prop.seasonStats?.find((stat) =>
+      stat.category === window
+      && stat.stat_type === `${statProfile.category}:${statProfile.target}`
+    )?.percentile;
+  const opponentMetric = prop.propType.includes('Rushing')
+    ? 'defense.rushingPlays.ppa'
+    : 'defense.passingPlays.ppa';
+  const opponentDefense = prop.opponentAnalytics
+    ?.find((metric) => metric.stat_type === opponentMetric)?.percentile;
+  const gameScriptPace = prop.teamAnalytics
+    ?.find((metric) => metric.stat_type === 'offense.plays')?.percentile;
+  const weatherVenue = prop.gameContext
+    ? prop.gameContext.indoor === true ? 90 : prop.gameContext.venue ? 55 : undefined
+    : undefined;
+  const restTravelSituational = prop.gameContext?.restDays == null
+    ? undefined
+    : Math.max(35, Math.min(100, 55 + prop.gameContext.restDays * 5
+      - (prop.gameContext.neutralSite ? 10 : 0)
+      - (prop.gameContext.conferenceGame ? 5 : 0)));
+
+  return calculateNcaaModel3_2({
+    recent3: getRecent('recent3'),
+    recent5: getRecent('recent5'),
+    recent10: getRecent('recent10'),
+    season,
+    positionMarketHistory,
+    weatherVenue,
+    roleHealthWorkload: workload ?? roleHealthWorkload,
+    opponentDefense: matchup ?? opponentDefense,
+    opportunityEfficiency,
+    gameScriptPace,
+    restTravelSituational,
+    marketLineValue: market,
+    exactLineVerified: Boolean(prop.sportsbook && Number.isFinite(line)),
+    injuryStatusVerified: prop.injuryStatus !== undefined,
+    weatherVerified: weatherVenue !== undefined,
+    matchupVerified: matchup !== undefined || opponentDefense !== undefined,
+    roleVerified: prop.roster_verified === true || prop.roleStatus !== undefined,
+    sportsbookLine: line,
+    direction: prop.direction,
+  });
 }
