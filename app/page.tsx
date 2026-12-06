@@ -188,6 +188,7 @@ interface FeedCredits {
   last_sync_times?: Partial<Record<SyncAction, string>> & {
     nfl32_sources_loaded?: number;
     nfl32_sources_rows?: Record<string, number>;
+    ncaaf_sources_loaded?: number;
   };
 }
 
@@ -1695,6 +1696,12 @@ export default function Home() {
                       <strong className="text-slate-200">ESPN:</strong>
                       {ncaafSummary?.provider_usage.espn.requests ?? 0} req · {ncaafSummary?.provider_usage.espn.records ?? 0} rows
                     </span>}
+                    {leagueFilter === 'NCAA' && (
+                      <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-emerald-500/20 rounded-lg px-3 py-1.5">
+                        <strong className="text-emerald-200">NCAAF 3.2 sources:</strong>
+                        {feedCredits?.last_sync_times?.ncaaf_sources_loaded ?? 0}/3 providers refreshed
+                      </span>
+                    )}
                     {leagueFilter === 'NFL' && (
                       <span className="inline-flex items-center gap-1.5 bg-slate-950 border border-blue-500/20 rounded-lg px-3 py-1.5">
                         <strong className="text-blue-200">NFL 3.2 sources:</strong>

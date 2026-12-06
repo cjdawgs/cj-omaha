@@ -144,9 +144,9 @@ async function persistNflSyncStatus(summary: SyncNfl32Summary) {
     INSERT INTO app_settings (key, value)
     VALUES ('sync_status', jsonb_build_object(
       'nfl32',
-      ${new Date().toISOString()},
+      ${new Date().toISOString()}::text,
       'nfl32_sources_loaded',
-      ${summary.sourcesLoaded.length},
+      ${summary.sourcesLoaded.length}::int,
       'nfl32_sources_rows',
       ${JSON.stringify(summary.sourceRows)}::jsonb
     ))
@@ -221,7 +221,16 @@ export async function syncNfl32(
       ) as NflDataSourceId[],
       sourceRows,
     };
-    await persistNflSyncStatus(summary);
+    summary.sourcesLoaded = (Object.entries(sourceRows) as Array<
+      [NflDataSourceId, number]
+    >).filter(([, rows]) => rows > 0).map(([source]) => source);
+    summary.sourcesMissing = (Object.keys(sourceRows) as NflDataSourceId[])
+      .filter((source) => !summary.sourcesLoaded.includes(source));
+    try {
+      await persistNflSyncStatus(summary);
+    } catch (error) {
+      warnings.push(`NFL sync status persistence failed: ${String(error)}`);
+    }
     return summary;
   }
 
@@ -576,6 +585,11 @@ export async function syncNfl32(
       .filter((source) => !observedSources.has(source)),
     sourceRows,
   };
-  await persistNflSyncStatus(summary);
+  try {
+    await persistNflSyncStatus(summary);
+  } catch (error) {
+    warnings.push(`NFL sync status persistence failed: ${String(error)}`);
+  }
+  summary.warnings = [...new Set(warnings)];
   return summary;
 }

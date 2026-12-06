@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { syncNcaafData } from '@/lib/ncaaf-data-sync';
 import type { SpecificTimeSlot } from '@/lib/slates';
 import { getOddsRefreshMode } from '@/lib/odds-refresh-mode';
+import { persistSyncStatus } from '@/lib/sync-status';
 
 export const maxDuration = 300;
 
@@ -22,6 +23,11 @@ export async function POST(request: Request) {
       ...body,
       freezeOdds: body.freezeOdds === true
         || await getOddsRefreshMode() === 'cached',
+    });
+    await persistSyncStatus({
+      ncaaf: new Date().toISOString(),
+      ncaaf_sources_loaded: Object.values(summary.provider_usage)
+        .filter((provider) => provider.records > 0).length,
     });
     return NextResponse.json(summary);
   } catch (error) {

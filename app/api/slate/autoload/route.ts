@@ -5,6 +5,7 @@ import { ensureAppPropsTable } from '@/lib/app-props';
 import { getDateInTimeZone } from '@/lib/slates';
 import { getOddsRefreshMode } from '@/lib/odds-refresh-mode';
 import { NFL_SPECIALTY_MARKETS } from '@/lib/nfl/markets';
+import { persistSyncStatus } from '@/lib/sync-status';
 
 interface OddsOutcome {
   name: string;
@@ -245,6 +246,7 @@ export async function GET(request: Request) {
         ORDER BY refreshed_at DESC
         LIMIT 1
       `;
+      await persistSyncStatus({ slate: new Date().toISOString() });
 
       return NextResponse.json({
         success: true,
@@ -496,6 +498,7 @@ export async function GET(request: Request) {
         ${creditsUsed}, ${creditsRemaining}, ${lastRequestCredits}
       )
     `;
+    await persistSyncStatus({ slate: new Date().toISOString() });
 
     return NextResponse.json({
       success: true,
